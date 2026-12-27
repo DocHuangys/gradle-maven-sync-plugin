@@ -7,7 +7,7 @@
 | 插件 ID | 挂载位置 | 职责 |
 | :--- | :--- | :--- |
 | `io.github.dochuangys.maven-settings` | `settings.gradle.kts` | 读取 `gradle/maven-upload.properties` 中的 `publicUrl`，执行 800ms TCP 快速探测：私服可达时自动置顶为首选源；外地或私服停服时自动回退公网源。 |
-| `io.github.dochuangys.maven-sync` | 根 `build.gradle.kts` | 当 `gradle/maven-upload.properties` 存在时强制校验所有 `mavenName` 合法性；支持通过 `libs.versions.toml` `[bundles]`（`sync-<mavenName>`）或依赖 DSL 参数 `mavenName` 将依赖连同传递依赖、Parent POM、BOM、`.module`（含 KMP 映射）按仓增量推送，并支持通过 `gradleDist.uploadUrl` 自动同步 Gradle 发行包。 |
+| `io.github.dochuangys.maven-sync` | 根 `build.gradle.kts` | 当 `gradle/maven-upload.properties` 存在时强制校验所有 `mavenName` 合法性；支持通过 `libs.versions.toml` `[bundles]`（`sync-<mavenName>`）或依赖 DSL 参数 `mavenName` 将业务依赖按仓增量推送，支持通过 `pluginsRepo` 一键同步全工程构建插件（`[plugins]` / `buildscript` / 编译器工具及其传递依赖），并支持通过 `gradleDist.uploadUrl` 自动同步 Gradle 发行包。 |
 
 ## 快速接入（只需 1 个配置文件 + 2 处插件引入）
 
@@ -19,14 +19,22 @@ publicUrl=http://your-maven-host:8081/repository/maven-public/
 
 # 分仓推送白名单（只要本文件存在，所有声明的 mavenName 必须在此匹配，否则构建报错）
 repo.maven-google=http://your-maven-host:8081/repository/maven-google/
+repo.maven-kotlin=http://your-maven-host:8081/repository/maven-kotlin/
 repo.maven-jitpack=http://your-maven-host:8081/repository/maven-jitpack/
 repo.maven-third=http://your-maven-host:8081/repository/maven-third/
+repo.maven-plugins=http://your-maven-host:8081/repository/maven-plugins/
 
 # 可选：传递依赖按 groupId 自动分仓规则（逗号分隔，支持 prefix.* / prefix* / 精确匹配，最长前缀优先）
 route.maven-google=androidx.*,com.google.*
+route.maven-kotlin=org.jetbrains.kotlin*,org.jetbrains
 route.maven-jitpack=com.github.*,com.gitee.*
 # 可选：未匹配上述规则的其余传递依赖统一归口仓库（不配则跟随父依赖仓库）
 defaultTransitiveRepo=maven-third
+
+# 可选：构建插件（[plugins] / buildscript classpath / 编译器工具及其传递依赖）推送的目标仓库
+pluginsRepo=maven-plugins
+# 可选：构建插件是否应用 route.<mavenName> 分仓规则，默认 false（全部统一放进 pluginsRepo）
+# pluginsApplyRoute=false
 
 # 可选：私有 Gradle 发行包上传/检查地址（raw hosted 仓库支持自动下载并 PUT 推送，成功后打印可替换的 distributionUrl 提示）
 gradleDist.uploadUrl=http://your-maven-host:8081/repository/gradle-distributions/

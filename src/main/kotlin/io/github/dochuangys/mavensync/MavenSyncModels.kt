@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
  * @property repoUrls 逻辑仓库名到上传 URL 的映射（配置键格式：repo.<mavenName>=http://...）
  * @property transitiveRoutes 传递依赖 group 前缀路由规则（配置键格式：route.<mavenName>=androidx.*,com.google.*）
  * @property defaultTransitiveRepo 可选公共传递依赖归口仓库名；留空时传递依赖默认跟随父依赖的 mavenName
+ * @property pluginsRepo 可选构建插件（[plugins] / buildscript classpath 与编译器工具及其全部传递依赖）推送的目标逻辑仓库名
+ * @property pluginsApplyRoute 构建插件及其传递依赖是否应用 route.<mavenName> 分仓规则；默认 false（全部统一放进 pluginsRepo）
  * @property gradleDistUploadUrl 可选私有 Gradle 发行包上传/检查地址（位于 gradle/maven-upload.properties 的 gradleDist.uploadUrl）
  */
 data class MavenUploadConfig(
@@ -30,6 +32,8 @@ data class MavenUploadConfig(
     val repoUrls: Map<String, String>,
     val transitiveRoutes: Map<String, List<String>>,
     val defaultTransitiveRepo: String?,
+    val pluginsRepo: String?,
+    val pluginsApplyRoute: Boolean,
     val gradleDistUploadUrl: String?,
 ) {
     /**
@@ -192,6 +196,7 @@ data class RepoUploadSummary(
  */
 object MavenSyncRegistry {
     private val registrations = ConcurrentHashMap<String, RegisteredMavenDependency>()
+    private val settingsPluginGavs = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * 每次新构建开始时清空旧登记记录，防止 Gradle Daemon 复用时残留历史模块配置。
@@ -199,6 +204,29 @@ object MavenSyncRegistry {
     fun reset() {
         registrations.clear()
     }
+
+    /**
+     * 清空 Settings 级插件 GAV 缓存（由 [MavenSettingsPlugin] 在每次新构建的 settings 阶段调用）。
+     */
+    fun resetSettingsPlugins() {
+        settingsPluginGavs.clear()
+    }
+
+    /**
+     * 记录 settings.gradle.kts 已解析的插件及其传递依赖 GAV 坐标（供配置了 pluginsRepo 时一并推送）。
+     *
+     * @param gavs 格式为 group:artifact:version 的坐标集合
+     */
+    fun recordSettingsPluginGavs(gavs: Collection<String>) {
+        settingsPluginGavs.addAll(gavs)
+    }
+
+    /**
+     * 返回当前构建在 settings 阶段记录的插件 GAV 快照。
+     *
+     * @return 不可变 GAV 集合
+     */
+    fun snapshotSettingsPluginGavs(): Set<String> = settingsPluginGavs.toSet()
 
     /**
      * 登记一条显式指定 mavenName 的外部依赖。
@@ -240,6 +268,8 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
             repoUrls = emptyMap(),
             transitiveRoutes = emptyMap(),
             defaultTransitiveRepo = null,
+            pluginsRepo = null,
+            pluginsApplyRoute = false,
             gradleDistUploadUrl = null,
         )
     }
@@ -258,6 +288,8 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
     val enabled = enabledRaw.equals("true", ignoreCase = true)
 
     val defaultTransitive = uploadProps.getProperty("defaultTransitiveRepo")?.trim()?.takeIf { it.isNotEmpty() }
+    val pluginsRepo = uploadProps.getProperty("pluginsRepo")?.trim()?.takeIf { it.isNotEmpty() }
+    val pluginsApplyRoute = uploadProps.getProperty("pluginsApplyRoute")?.trim().equals("true", ignoreCase = true)
     val rawGradleDistUpload = uploadProps.getProperty("gradleDist.uploadUrl")?.trim().orEmpty()
     val gradleDistUploadUrl = rawGradleDistUpload.takeIf { it.isNotEmpty() }?.let { if (it.endsWith("/")) it else "$it/" }
 
@@ -293,6 +325,8 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
         repoUrls = repos,
         transitiveRoutes = routes,
         defaultTransitiveRepo = defaultTransitive,
+        pluginsRepo = pluginsRepo,
+        pluginsApplyRoute = pluginsApplyRoute,
         gradleDistUploadUrl = gradleDistUploadUrl,
     )
 }

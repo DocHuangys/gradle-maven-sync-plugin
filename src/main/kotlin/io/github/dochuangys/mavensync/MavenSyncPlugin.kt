@@ -48,7 +48,7 @@ class MavenSyncPlugin : Plugin<Project> {
         // 1. 注册手动一键推送任务（归属独立分组 maven-sync，与插件名保持一致）
         target.tasks.register("mavenSync") { task ->
             task.group = "maven-sync"
-            task.description = "将所有显式标注了 mavenName 的依赖及其传递依赖按仓推送至私有 Maven，并检查同步 Gradle 发行包"
+            task.description = "将已标注的依赖、构建插件（若配置 pluginsRepo）及其传递依赖按仓推送至私有 Maven，并检查同步 Gradle 发行包"
 
             task.doLast {
                 val config = loadMavenUploadConfig(rootDir)
@@ -65,9 +65,10 @@ class MavenSyncPlugin : Plugin<Project> {
                 val forceReupload = target.providers.gradleProperty("forceReupload").orNull.equals("true", ignoreCase = true)
                 val skipMetadataBackfill = target.providers.gradleProperty("skipMetadataBackfill").orNull.equals("true", ignoreCase = true)
                 val dryRun = target.providers.gradleProperty("dryRun").orNull.equals("true", ignoreCase = true)
+                val hasPluginSync = !config.pluginsRepo.isNullOrBlank()
 
-                if (registrations.isEmpty()) {
-                    println("[MavenSync] 当前工程没有任何在 libs.versions.toml [bundles] (sync-*) 或 build.gradle.kts 中标注 mavenName 的依赖，跳过依赖推送。")
+                if (registrations.isEmpty() && !hasPluginSync) {
+                    println("[MavenSync] 当前工程没有任何已标注的业务依赖（libs.versions.toml [bundles] sync-* / build.gradle.kts）且未配置 pluginsRepo，跳过依赖推送。")
                 } else {
                     val repoToGavs = MavenSyncUploader.resolveGavsByRepo(
                         projects = target.allprojects,
@@ -133,7 +134,7 @@ class MavenSyncPlugin : Plugin<Project> {
                         )
                     }
                     val registrations = collectEffectiveRegistrations(rootDir)
-                    if (registrations.isEmpty()) return@buildFinished
+                    if (registrations.isEmpty() && config.pluginsRepo.isNullOrBlank()) return@buildFinished
 
                     val repoToGavs = MavenSyncUploader.resolveGavsByRepo(
                         projects = target.allprojects,
@@ -183,6 +184,11 @@ class MavenSyncPlugin : Plugin<Project> {
         val defaultRepo = config.defaultTransitiveRepo
         if (!defaultRepo.isNullOrBlank() && config.resolveUploadUrl(defaultRepo) == null) {
             errors.add("gradle/maven-upload.properties 中的 defaultTransitiveRepo=\"$defaultRepo\" 未配置对应的 repo.$defaultRepo")
+        }
+
+        val pluginsRepo = config.pluginsRepo
+        if (!pluginsRepo.isNullOrBlank() && config.resolveUploadUrl(pluginsRepo) == null) {
+            errors.add("gradle/maven-upload.properties 中的 pluginsRepo=\"$pluginsRepo\" 未配置对应的 repo.$pluginsRepo")
         }
 
         for (routeRepo in config.transitiveRoutes.keys) {

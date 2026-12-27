@@ -84,7 +84,8 @@ object MavenSyncUploader {
         onlyAlreadyResolved: Boolean,
     ): Map<String, Set<String>> {
         val validRegs = registrations.filter { config.resolveUploadUrl(it.mavenName) != null }
-        if (validRegs.isEmpty()) return emptyMap()
+        val pluginsRepo = config.pluginsRepo?.takeIf { config.resolveUploadUrl(it) != null }
+        if (validRegs.isEmpty() && pluginsRepo == null) return emptyMap()
 
         val regByGroupModule = linkedMapOf<String, MutableList<RegisteredMavenDependency>>()
         val explicitRepoByGroupModule = linkedMapOf<String, String>()
@@ -102,50 +103,139 @@ object MavenSyncUploader {
             repoToGavs.computeIfAbsent(mavenName) { linkedSetOf() }.add(gav)
         }
 
-        val matchedGroupModules = mutableSetOf<String>()
+        if (validRegs.isNotEmpty()) {
+            val matchedGroupModules = mutableSetOf<String>()
 
-        for (project in projects) {
-            for (cfg in project.configurations) {
-                if (!cfg.isCanBeResolved) continue
-                if (onlyAlreadyResolved && cfg.state != Configuration.State.RESOLVED) continue
-                val lowerName = cfg.name.lowercase()
-                if (lowerName.contains("dokka")) continue
+            for (project in projects) {
+                for (cfg in project.configurations) {
+                    if (!cfg.isCanBeResolved) continue
+                    if (onlyAlreadyResolved && cfg.state != Configuration.State.RESOLVED) continue
+                    val lowerName = cfg.name.lowercase()
+                    if (lowerName.contains("dokka")) continue
 
-                val allComponents = runCatching {
-                    cfg.incoming.resolutionResult.allComponents
-                }.getOrNull() ?: continue
+                    val allComponents = runCatching {
+                        cfg.incoming.resolutionResult.allComponents
+                    }.getOrNull() ?: continue
 
-                for (comp in allComponents) {
-                    val id = comp.id as? ModuleComponentIdentifier ?: continue
-                    val gm = "${id.group}:${id.module}"
-                    val matchedRegs = regByGroupModule[gm] ?: continue
-                    matchedGroupModules.add(gm)
+                    for (comp in allComponents) {
+                        val id = comp.id as? ModuleComponentIdentifier ?: continue
+                        val gm = "${id.group}:${id.module}"
+                        val matchedRegs = regByGroupModule[gm] ?: continue
+                        matchedGroupModules.add(gm)
 
-                    for (reg in matchedRegs) {
-                        val rootGav = "${id.group}:${id.module}:${id.version}"
-                        addGav(reg.mavenName, rootGav)
-                        if (reg.includeTransitive) {
-                            collectTransitiveGavs(
-                                rootComponent = comp,
-                                parentMavenName = reg.mavenName,
-                                config = config,
-                                explicitRepoByGroupModule = explicitRepoByGroupModule,
-                                defaultTransitiveRepo = defaultTransitiveRepo,
-                                collector = ::addGav,
-                            )
+                        for (reg in matchedRegs) {
+                            val rootGav = "${id.group}:${id.module}:${id.version}"
+                            addGav(reg.mavenName, rootGav)
+                            if (reg.includeTransitive) {
+                                collectTransitiveGavs(
+                                    rootComponent = comp,
+                                    parentMavenName = reg.mavenName,
+                                    config = config,
+                                    explicitRepoByGroupModule = explicitRepoByGroupModule,
+                                    defaultTransitiveRepo = defaultTransitiveRepo,
+                                    collector = ::addGav,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        for (reg in validRegs) {
-            if (reg.groupModuleKey() !in matchedGroupModules) {
-                reg.gavOrNull()?.let { addGav(reg.mavenName, it) }
+            for (reg in validRegs) {
+                if (reg.groupModuleKey() !in matchedGroupModules) {
+                    reg.gavOrNull()?.let { addGav(reg.mavenName, it) }
+                }
             }
         }
 
+        if (pluginsRepo != null) {
+            collectBuildPluginGavs(
+                projects = projects,
+                config = config,
+                pluginsRepo = pluginsRepo,
+                onlyAlreadyResolved = onlyAlreadyResolved,
+                collector = ::addGav,
+            )
+        }
+
         return repoToGavs
+    }
+
+    /**
+     * 收集全工程的 Gradle 构建插件（含 Settings 插件、各模块 buildscript classpath 及其 Marker POM / 传递依赖，
+     * 以及 Kotlin/Android 编译器与构建工具配置）并按配置决定统一归入 [pluginsRepo] 或启用 route.* 分流。
+     *
+     * @param projects 待扫描的工程集合
+     * @param config 私有 Maven 上传配置
+     * @param pluginsRepo 构建插件默认目标逻辑仓库名
+     * @param onlyAlreadyResolved 若为 true，仅读取已处于 RESOLVED 状态的配置
+     * @param collector 输出回调 (mavenName, gav)
+     */
+    private fun collectBuildPluginGavs(
+        projects: Collection<Project>,
+        config: MavenUploadConfig,
+        pluginsRepo: String,
+        onlyAlreadyResolved: Boolean,
+        collector: (String, String) -> Unit,
+    ) {
+        fun addPluginGav(group: String, gav: String) {
+            val targetRepo = if (config.pluginsApplyRoute) {
+                config.resolveTransitiveRoute(group) ?: pluginsRepo
+            } else {
+                pluginsRepo
+            }
+            collector(targetRepo, gav)
+        }
+
+        // 1. Settings 级插件（如 settings.gradle.kts 中 plugins {} 声明的插件及其传递依赖）
+        for (gav in MavenSyncRegistry.snapshotSettingsPluginGavs()) {
+            val group = gav.substringBefore(':', "")
+            if (group.isNotBlank()) {
+                addPluginGav(group, gav)
+            }
+        }
+
+        // 2. 各工程 buildscript.configurations（含 plugins {} Marker POM、实现 JAR 与全部构建期传递依赖）
+        //    以及 Gradle/Kotlin/Android 编译器与构建期工具配置
+        for (project in projects) {
+            for (cfg in project.buildscript.configurations) {
+                if (!cfg.isCanBeResolved) continue
+                if (onlyAlreadyResolved && cfg.state != Configuration.State.RESOLVED) continue
+                val allComponents = runCatching { cfg.incoming.resolutionResult.allComponents }.getOrNull() ?: continue
+                for (comp in allComponents) {
+                    val id = comp.id as? ModuleComponentIdentifier ?: continue
+                    addPluginGav(id.group, "${id.group}:${id.module}:${id.version}")
+                }
+            }
+
+            for (cfg in project.configurations) {
+                if (!cfg.isCanBeResolved) continue
+                if (!isBuildToolConfiguration(cfg.name)) continue
+                if (onlyAlreadyResolved && cfg.state != Configuration.State.RESOLVED) continue
+                val allComponents = runCatching { cfg.incoming.resolutionResult.allComponents }.getOrNull() ?: continue
+                for (comp in allComponents) {
+                    val id = comp.id as? ModuleComponentIdentifier ?: continue
+                    addPluginGav(id.group, "${id.group}:${id.module}:${id.version}")
+                }
+            }
+        }
+    }
+
+    /**
+     * 判断配置名是否属于 Gradle / Kotlin / Android 构建期编译器与插件工具配置（如 Kotlin 编译器、KAPT Worker、AAPT2、Lint 等）。
+     *
+     * @param configName Gradle Configuration 名称
+     * @return 属于构建期工具配置返回 true
+     */
+    private fun isBuildToolConfiguration(configName: String): Boolean {
+        val lower = configName.lowercase()
+        return lower == "kotlincompilerclasspath" ||
+            lower.startsWith("kotlincompilerpluginclasspath") ||
+            lower == "kotlinbuildtoolsapiclasspath" ||
+            lower == "kotlinkaptworkerdependencies" ||
+            lower.startsWith("kotlinscriptdef") ||
+            lower == "_internal_aapt2_binary" ||
+            lower == "lintclasspath"
     }
 
     /**
@@ -424,6 +514,22 @@ object MavenSyncUploader {
                     saveGradleSyncedMarker(markerFile, syncedSet, targetUrl)
                     println("[MavenSync] Gradle 发行包推送成功：$zipName -> $targetUrl")
                     println("[MavenSync] 现可以把 gradle/wrapper/gradle-wrapper.properties 中 distributionUrl 地址改为：$escapedTargetUrl")
+                } else if (code == 400 || code == 405) {
+                    // 兼容 raw (proxy) 只读代理仓库：回退发送一次 GET 触发代理拉取缓存
+                    val getReq = HttpRequest.newBuilder()
+                        .uri(URI.create(targetUrl))
+                        .timeout(Duration.ofSeconds(180))
+                        .GET()
+                        .build()
+                    val getResp = privateClient.send(getReq, HttpResponse.BodyHandlers.discarding())
+                    if (getResp.statusCode() in 200..299) {
+                        saveGradleSyncedMarker(markerFile, syncedSet, targetUrl)
+                        println("[MavenSync] 私有代理仓库已缓存 $zipName -> $targetUrl")
+                        println("[MavenSync] 现可以把 gradle/wrapper/gradle-wrapper.properties 中 distributionUrl 地址改为：$escapedTargetUrl")
+                    } else {
+                        val snippet = putResp.body().replace("\r", " ").replace("\n", " ").take(160)
+                        println("[MavenSync] 警告：推送 $zipName 失败($code)且 GET 预热返回 ${getResp.statusCode()}：$snippet")
+                    }
                 } else {
                     val snippet = putResp.body().replace("\r", " ").replace("\n", " ").take(160)
                     println("[MavenSync] 警告：推送 $zipName 失败($code)：$snippet（若目标仓库为 raw proxy 只读代理仓，请直接通过 GET 触发缓存或改用 raw hosted 仓库）")

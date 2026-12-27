@@ -1,6 +1,7 @@
 package io.github.dochuangys.mavensync
 
 import org.gradle.api.Plugin
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.dsl.RepositoryHandler
 import org.gradle.api.initialization.Settings
 import java.net.URI
@@ -22,6 +23,8 @@ class MavenSettingsPlugin : Plugin<Settings> {
      * @param settings 当前 Gradle [Settings] 实例
      */
     override fun apply(settings: Settings) {
+        MavenSyncRegistry.resetSettingsPlugins()
+
         val uploadProps = loadUtf8Properties(settings.settingsDir.resolve("gradle/maven-upload.properties"))
         val gradleProps = loadUtf8Properties(settings.settingsDir.resolve("gradle.properties"))
         val localProps = loadUtf8Properties(settings.settingsDir.resolve("local.properties"))
@@ -38,26 +41,53 @@ class MavenSettingsPlugin : Plugin<Settings> {
             ?: gradleProps.getProperty("mavenSync.only")
         val onlyPrivate = onlyRaw?.trim().equals("true", ignoreCase = true)
 
-        if (publicUrl.isEmpty()) return
+        var shouldPrependPrivateRepo = false
+        if (publicUrl.isNotEmpty()) {
+            // 自动将私服主机加入当前 JVM 免代理列表，防止同事全局 ~/.gradle/gradle.properties 覆盖 nonProxyHosts 导致 502
+            ensureHostBypassProxy(publicUrl)
 
-        // 自动将私服主机加入当前 JVM 免代理列表，防止同事全局 ~/.gradle/gradle.properties 覆盖 nonProxyHosts 导致 502
-        ensureHostBypassProxy(publicUrl)
-
-        // 离线构建（--offline）时跳过网络探测，直接挂载私服以命中本地离线缓存
-        val isOffline = settings.gradle.startParameter.isOffline
-        val reachable = if (onlyPrivate || isOffline) {
-            true
-        } else {
-            MavenSyncUploader.isEndpointReachable(publicUrl, 800)
-        }
-        if (!reachable) {
-            println("[MavenSettings] 私有仓库 $publicUrl 当前不可达（可能在外地或服务已关闭），已自动回退公网源")
-            return
+            // 离线构建（--offline）时跳过网络探测，直接挂载私服以命中本地离线缓存
+            val isOffline = settings.gradle.startParameter.isOffline
+            val reachable = if (onlyPrivate || isOffline) {
+                true
+            } else {
+                MavenSyncUploader.isEndpointReachable(publicUrl, 800)
+            }
+            if (reachable) {
+                shouldPrependPrivateRepo = true
+            } else {
+                println("[MavenSettings] 私有仓库 $publicUrl 当前不可达（可能在外地或服务已关闭），已自动回退公网源")
+            }
         }
 
         settings.gradle.settingsEvaluated {
-            prependPrivateRepo(settings.pluginManagement.repositories, publicUrl, onlyPrivate)
-            prependPrivateRepo(settings.dependencyResolutionManagement.repositories, publicUrl, onlyPrivate)
+            recordSettingsBuildscriptGavs(settings)
+            if (shouldPrependPrivateRepo) {
+                prependPrivateRepo(settings.pluginManagement.repositories, publicUrl, onlyPrivate)
+                prependPrivateRepo(settings.dependencyResolutionManagement.repositories, publicUrl, onlyPrivate)
+            }
+        }
+    }
+
+    /**
+     * 收集 settings.gradle.kts 阶段已解析的插件 GAV 坐标（供 maven-sync 配置 pluginsRepo 时一并推送）。
+     *
+     * @param settings 当前 Gradle [Settings] 实例
+     */
+    private fun recordSettingsBuildscriptGavs(settings: Settings) {
+        runCatching {
+            val gavs = linkedSetOf<String>()
+            for (cfg in settings.buildscript.configurations) {
+                if (!cfg.isCanBeResolved) continue
+                val components = runCatching { cfg.incoming.resolutionResult.allComponents }.getOrNull() ?: continue
+                for (comp in components) {
+                    val id = comp.id as? ModuleComponentIdentifier ?: continue
+                    gavs.add("${id.group}:${id.module}:${id.version}")
+                }
+            }
+            if (gavs.isNotEmpty()) {
+                MavenSyncRegistry.recordSettingsPluginGavs(gavs)
+            }
         }
     }
 

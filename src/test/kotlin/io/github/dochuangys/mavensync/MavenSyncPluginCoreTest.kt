@@ -126,4 +126,32 @@ class MavenSyncPluginCoreTest {
         assertEquals("maven-jitpack", cfg.resolveTransitiveRoute("com.github.getActivity"))
         assertEquals(null, cfg.resolveTransitiveRoute("com.squareup.okhttp3"))
     }
+
+    @Test
+    fun loadMavenUploadConfigReadsPluginsRepoAndRouteFlag() {
+        val rootDir = tempFolder.newFolder("plugins-config-project")
+        val gradleDir = File(rootDir, "gradle").apply { mkdirs() }
+        File(gradleDir, "maven-upload.properties").writeText(
+            """
+            repo.maven-plugins=http://127.0.0.1:8081/repository/maven-plugins/
+            pluginsRepo=maven-plugins
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        val defaultCfg = loadMavenUploadConfig(rootDir)
+        assertEquals("maven-plugins", defaultCfg.pluginsRepo)
+        assertFalse(defaultCfg.pluginsApplyRoute)
+
+        File(gradleDir, "maven-upload.properties").writeText(
+            """
+            repo.maven-plugins=http://127.0.0.1:8081/repository/maven-plugins/
+            pluginsRepo=maven-plugins
+            pluginsApplyRoute=true
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        val routeCfg = loadMavenUploadConfig(rootDir)
+        assertEquals("maven-plugins", routeCfg.pluginsRepo)
+        assertTrue(routeCfg.pluginsApplyRoute)
+    }
 }
