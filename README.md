@@ -110,6 +110,7 @@ dependencies {
 
 ## 插件开发与发布
 
+### 发布至私有 Maven 仓库
 在插件工程本地 `local.properties`（不提交 Git）中配置发布目标仓库与凭证：
 ```properties
 publish.releaseUrl=http://your-maven-host:8081/repository/maven-releases/
@@ -120,4 +121,15 @@ publish.password=your-password
 执行发布：
 ```bash
 ./gradlew publish
+```
+
+### 发布至 Gradle 官方插件市场（Gradle Plugin Portal）
+在本地 `local.properties` 中追加从 `https://plugins.gradle.org` 获取的 API Key：
+```properties
+gradle.publish.key=your-portal-key
+gradle.publish.secret=your-portal-secret
+```
+执行发布：
+```bash
+./gradlew publishPlugins
 ```
