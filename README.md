@@ -24,7 +24,10 @@ mavenSync.publicUrl=http://your-maven-host:8081/repository/maven-public/
 ### 2. 配置 `settings.gradle.kts`
 ```kotlin
 pluginManagement {
-    val privateMavenUrl = providers.gradleProperty("mavenSync.publicUrl").orNull?.trim().orEmpty()
+    val privateMavenUrl = java.util.Properties().apply {
+        settingsDir.resolve("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    }.getProperty("mavenSync.publicUrl")?.trim()
+        ?: providers.gradleProperty("mavenSync.publicUrl").orNull?.trim().orEmpty()
     repositories {
         if (privateMavenUrl.isNotEmpty()) {
             maven {
