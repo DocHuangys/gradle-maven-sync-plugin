@@ -316,7 +316,7 @@ object MavenSyncUploader {
         val wrapperPropsFile = File(rootDir, "gradle/wrapper/gradle-wrapper.properties")
         if (!wrapperPropsFile.isFile) return
 
-        val props = Properties().apply { wrapperPropsFile.inputStream().use { load(it) } }
+        val props = Properties().apply { wrapperPropsFile.bufferedReader(StandardCharsets.UTF_8).use { load(it) } }
         val currentDistUrl = props.getProperty("distributionUrl")?.trim().orEmpty()
         if (currentDistUrl.isBlank()) return
 

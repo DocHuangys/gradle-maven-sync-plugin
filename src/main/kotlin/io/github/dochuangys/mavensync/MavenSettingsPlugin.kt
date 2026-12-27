@@ -4,6 +4,7 @@ import org.gradle.api.Plugin
 import org.gradle.api.artifacts.dsl.RepositoryHandler
 import org.gradle.api.initialization.Settings
 import java.net.URI
+import java.nio.charset.StandardCharsets
 import java.util.Properties
 
 /**
@@ -21,18 +22,9 @@ class MavenSettingsPlugin : Plugin<Settings> {
      * @param settings 当前 Gradle [Settings] 实例
      */
     override fun apply(settings: Settings) {
-        val uploadProps = Properties().apply {
-            val file = settings.settingsDir.resolve("gradle/maven-upload.properties")
-            if (file.isFile) file.inputStream().use { load(it) }
-        }
-        val gradleProps = Properties().apply {
-            val file = settings.settingsDir.resolve("gradle.properties")
-            if (file.isFile) file.inputStream().use { load(it) }
-        }
-        val localProps = Properties().apply {
-            val file = settings.settingsDir.resolve("local.properties")
-            if (file.isFile) file.inputStream().use { load(it) }
-        }
+        val uploadProps = loadUtf8Properties(settings.settingsDir.resolve("gradle/maven-upload.properties"))
+        val gradleProps = loadUtf8Properties(settings.settingsDir.resolve("gradle.properties"))
+        val localProps = loadUtf8Properties(settings.settingsDir.resolve("local.properties"))
 
         // 读取优先级：local.properties (mavenSync.publicUrl，允许置空禁用) > gradle/maven-upload.properties (publicUrl) > gradle.properties (mavenSync.publicUrl)
         val publicUrl = (
@@ -48,7 +40,16 @@ class MavenSettingsPlugin : Plugin<Settings> {
 
         if (publicUrl.isEmpty()) return
 
-        val reachable = if (onlyPrivate) true else MavenSyncUploader.isEndpointReachable(publicUrl, 800)
+        // 自动将私服主机加入当前 JVM 免代理列表，防止同事全局 ~/.gradle/gradle.properties 覆盖 nonProxyHosts 导致 502
+        ensureHostBypassProxy(publicUrl)
+
+        // 离线构建（--offline）时跳过网络探测，直接挂载私服以命中本地离线缓存
+        val isOffline = settings.gradle.startParameter.isOffline
+        val reachable = if (onlyPrivate || isOffline) {
+            true
+        } else {
+            MavenSyncUploader.isEndpointReachable(publicUrl, 800)
+        }
         if (!reachable) {
             println("[MavenSettings] 私有仓库 $publicUrl 当前不可达（可能在外地或服务已关闭），已自动回退公网源")
             return
@@ -57,6 +58,37 @@ class MavenSettingsPlugin : Plugin<Settings> {
         settings.gradle.settingsEvaluated {
             prependPrivateRepo(settings.pluginManagement.repositories, publicUrl, onlyPrivate)
             prependPrivateRepo(settings.dependencyResolutionManagement.repositories, publicUrl, onlyPrivate)
+        }
+    }
+
+    /**
+     * 使用 UTF-8 编码安全读取 Java .properties 文件，避免默认 ISO-8859-1 读取中文路径/注释产生乱码。
+     *
+     * @param file 目标属性文件
+     * @return 解析后的 [Properties] 实例
+     */
+    private fun loadUtf8Properties(file: java.io.File): Properties {
+        return Properties().apply {
+            if (file.isFile) {
+                file.bufferedReader(StandardCharsets.UTF_8).use { load(it) }
+            }
+        }
+    }
+
+    /**
+     * 确保目标私服主机位于当前 JVM 的 http.nonProxyHosts / https.nonProxyHosts 中，避免误走本机代理返回 502。
+     *
+     * @param urlString 私有仓库 URL
+     */
+    private fun ensureHostBypassProxy(urlString: String) {
+        val host = runCatching { URI.create(urlString).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: return
+        for (propKey in listOf("http.nonProxyHosts", "https.nonProxyHosts")) {
+            val current = System.getProperty(propKey)?.trim().orEmpty()
+            val entries = current.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+            if (entries.none { it.equals(host, ignoreCase = true) }) {
+                val updated = if (current.isEmpty()) host else "$current|$host"
+                System.setProperty(propKey, updated)
+            }
         }
     }
 

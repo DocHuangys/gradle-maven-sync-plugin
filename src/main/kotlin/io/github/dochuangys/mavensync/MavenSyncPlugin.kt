@@ -105,11 +105,18 @@ class MavenSyncPlugin : Plugin<Project> {
             }
         }
 
-        // 2. 注册 AS Sync / 常规 Build 结束后的自动增量推送钩子
+        // 2. 仅在本机明确开启自动上传且具备上传凭证（且非离线/非手动执行 mavenSync）时注册构建结束钩子；
+        //    对普通拉取成员与开启 Gradle Configuration Cache 的工程完全零回调、零兼容风险
         val isManualSync = target.gradle.startParameter.taskNames.any {
             it.equals("mavenSync", ignoreCase = true) || it.endsWith(":mavenSync", ignoreCase = true)
         }
-        if (!isManualSync) {
+        val initialConfig = loadMavenUploadConfig(rootDir)
+        val shouldRegisterAutoSync = !isManualSync &&
+            !target.gradle.startParameter.isOffline &&
+            initialConfig.enabled &&
+            initialConfig.isReady()
+
+        if (shouldRegisterAutoSync) {
             @Suppress("DEPRECATION")
             target.gradle.buildFinished {
                 runCatching {

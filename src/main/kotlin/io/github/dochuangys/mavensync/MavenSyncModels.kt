@@ -171,7 +171,7 @@ object MavenSyncRegistry {
 fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
     val localProps = Properties().apply {
         val lp = File(rootDir, "local.properties")
-        if (lp.isFile) lp.inputStream().use { load(it) }
+        if (lp.isFile) lp.bufferedReader(java.nio.charset.StandardCharsets.UTF_8).use { load(it) }
     }
 
     val uploadPropsFile = File(rootDir, "gradle/maven-upload.properties")
@@ -188,7 +188,7 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
     }
 
     val uploadProps = Properties().apply {
-        uploadPropsFile.inputStream().use { load(it) }
+        uploadPropsFile.bufferedReader(java.nio.charset.StandardCharsets.UTF_8).use { load(it) }
     }
 
     // 凭证与自动同步开关优先取本机 local.properties（避免密码进入 Git），未配时兼容读取 maven-upload.properties
