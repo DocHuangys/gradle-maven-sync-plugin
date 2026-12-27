@@ -33,36 +33,11 @@ gradleDist.uploadUrl=http://your-maven-host:8081/repository/gradle-distributions
 
 ### 2. 在 `settings.gradle.kts` 启用 `maven-settings`
 ```kotlin
-pluginManagement {
-    // 复用 gradle/maven-upload.properties 中的 publicUrl（支持 local.properties 覆写）加载自定义插件
-    val privateMavenUrl = java.util.Properties().apply {
-        settingsDir.resolve("gradle/maven-upload.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-        settingsDir.resolve("local.properties").takeIf { it.isFile }?.inputStream()?.use { p ->
-            java.util.Properties().apply { load(p) }.getProperty("mavenSync.publicUrl")?.let { setProperty("publicUrl", it) }
-        }
-    }.getProperty("publicUrl")?.trim().orEmpty()
-
-    repositories {
-        if (privateMavenUrl.isNotEmpty()) {
-            maven {
-                name = "PrivatePluginRepo"
-                url = uri(privateMavenUrl)
-                isAllowInsecureProtocol = privateMavenUrl.startsWith("http://")
-                content {
-                    includeGroupByRegex("io\\.github\\.dochuangys.*")
-                }
-            }
-        }
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-
 plugins {
     id("io.github.dochuangys.maven-settings") version "1.0.0"
 }
 ```
+> 若你将插件自行发布到了公司私有 Maven 而未通过 Gradle Plugin Portal 拉取，只需在 `pluginManagement.repositories` 中额外添加该私有仓库（建议加 `content { includeGroupByRegex("io\\.github\\.dochuangys.*") }` 限定范围）。
 
 ### 3. 在根 `build.gradle.kts` 启用 `maven-sync`
 ```kotlin
