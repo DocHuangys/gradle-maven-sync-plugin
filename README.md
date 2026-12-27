@@ -17,22 +17,23 @@
 systemProp.http.nonProxyHosts=localhost|127.0.0.1|192.168.*|10.*
 systemProp.https.nonProxyHosts=localhost|127.0.0.1|192.168.*|10.*
 
-# 私有 Maven 公共拉取地址
+# 私有 Maven 公共拉取地址（全工程唯一拉取入口）
 mavenSync.publicUrl=http://your-maven-host:8081/repository/maven-public/
-# 可选：私有 Gradle 发行包仓库地址（用于 Sync 结束时自动预热缓存）
-mavenSync.gradleDistUrl=http://your-maven-host:8081/repository/gradle-distributions/
 ```
 
 ### 2. 配置 `settings.gradle.kts`
 ```kotlin
 pluginManagement {
+    val privateMavenUrl = providers.gradleProperty("mavenSync.publicUrl").orNull?.trim().orEmpty()
     repositories {
-        maven {
-            name = "PrivatePluginRepo"
-            url = uri("http://your-maven-host:8081/repository/maven-public/")
-            isAllowInsecureProtocol = true
-            content {
-                includeGroupByRegex("io\\.github\\.dochuangys.*")
+        if (privateMavenUrl.isNotEmpty()) {
+            maven {
+                name = "PrivatePluginRepo"
+                url = uri(privateMavenUrl)
+                isAllowInsecureProtocol = privateMavenUrl.startsWith("http://")
+                content {
+                    includeGroupByRegex("io\\.github\\.dochuangys.*")
+                }
             }
         }
         google()
