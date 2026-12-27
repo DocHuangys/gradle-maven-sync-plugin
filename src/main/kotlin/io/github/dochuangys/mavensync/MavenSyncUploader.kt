@@ -232,6 +232,10 @@ object MavenSyncUploader {
                 for (comp in allComponents) {
                     val id = comp.id as? ModuleComponentIdentifier ?: continue
                     addPluginGav(id.group, "${id.group}:${id.module}:${id.version}")
+                    // AGP 通过 detachedConfiguration 按需拉取平台原生 aapt2，其版本与 buildscript 中的 aapt2-proto 严格一致
+                    if (id.group == "com.android.tools.build" && id.module == "aapt2-proto") {
+                        addPluginGav(id.group, "${id.group}:aapt2:${id.version}")
+                    }
                 }
             }
 
