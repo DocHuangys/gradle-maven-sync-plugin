@@ -14,7 +14,7 @@ import java.io.File
  * 2. 收集 libs.versions.toml ([bundles] sync-*) 与各子模块 build.gradle.kts 中显式标注的依赖，
  *    按需连同传递依赖一并路由至对应私有 Maven 仓库；
  * 3. 在本机配置了上传凭证且开启自动同步时，于 AS Sync 或常规构建结束自动增量推送新依赖；
- * 4. 提供手动全量同步任务 `./gradlew syncDepsToMaven`（支持 -PforceReupload=true / -PdryRun=true）。
+ * 4. 提供手动全量同步任务 `./gradlew mavenSync`（分组：maven-sync，支持 -PforceReupload=true / -PdryRun=true）。
  */
 class MavenSyncPlugin : Plugin<Project> {
 
@@ -45,10 +45,10 @@ class MavenSyncPlugin : Plugin<Project> {
             }
         }
 
-        // 1. 注册手动一键推送任务
-        target.tasks.register("syncDepsToMaven") { task ->
-            task.group = "publishing"
-            task.description = "将所有显式标注了 mavenName 的依赖及其传递依赖按仓推送至私有 Maven 仓库"
+        // 1. 注册手动一键推送任务（归属独立分组 maven-sync，与插件名保持一致）
+        target.tasks.register("mavenSync") { task ->
+            task.group = "maven-sync"
+            task.description = "将所有显式标注了 mavenName 的依赖及其传递依赖按仓推送至私有 Maven，并检查同步 Gradle 发行包"
 
             task.doLast {
                 val config = loadMavenUploadConfig(rootDir)
@@ -107,7 +107,7 @@ class MavenSyncPlugin : Plugin<Project> {
 
         // 2. 注册 AS Sync / 常规 Build 结束后的自动增量推送钩子
         val isManualSync = target.gradle.startParameter.taskNames.any {
-            it.contains("syncDepsToMaven", ignoreCase = true)
+            it.equals("mavenSync", ignoreCase = true) || it.endsWith(":mavenSync", ignoreCase = true)
         }
         if (!isManualSync) {
             @Suppress("DEPRECATION")

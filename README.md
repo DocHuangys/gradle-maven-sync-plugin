@@ -96,16 +96,16 @@ dependencies {
 }
 ```
 
-### 6. 手动推送命令
+### 6. 手动推送命令（Gradle 面板分组：`maven-sync`）
 ```bash
 # 增量推送所有已标注依赖及其传递依赖 + 同步 Gradle 发行包
-./gradlew syncDepsToMaven
+./gradlew mavenSync
 
 # 演练统计（不实际上传）
-./gradlew syncDepsToMaven -PdryRun=true
+./gradlew mavenSync -PdryRun=true
 
 # 忽略本地索引，强制向远端核对补传
-./gradlew syncDepsToMaven -PforceReupload=true
+./gradlew mavenSync -PforceReupload=true
 ```
 
 ## 插件开发与发布
