@@ -153,6 +153,7 @@ object MavenSyncUploader {
                 projects = projects,
                 config = config,
                 pluginsRepo = pluginsRepo,
+                explicitRepoByGroupModule = explicitRepoByGroupModule,
                 onlyAlreadyResolved = onlyAlreadyResolved,
                 collector = ::addGav,
             )
@@ -162,12 +163,14 @@ object MavenSyncUploader {
     }
 
     /**
-     * 收集全工程的 Gradle 构建插件（含 Settings 插件、各模块 buildscript classpath 及其 Marker POM / 传递依赖，
-     * 以及 Kotlin/Android 编译器与构建工具配置）并按配置决定统一归入 [pluginsRepo] 或启用 route.* 分流。
+     * 收集全工程的 Gradle 构建插件（含 Settings 插件、各模块 buildscript classpath 及其 Marker POM / 传递依赖、
+     * Kotlin/Android 编译器与注解处理器工具配置、以及插件隐式注入的伴生运行时库如 ViewBinding/DataBinding/Parcelize）
+     * 并按配置决定统一归入 [pluginsRepo] 或启用 route.* 分流。
      *
      * @param projects 待扫描的工程集合
      * @param config 私有 Maven 上传配置
      * @param pluginsRepo 构建插件默认目标逻辑仓库名
+     * @param explicitRepoByGroupModule 已在业务依赖中显式标注了 mavenName 的 group:module 映射（避免覆盖显式规则）
      * @param onlyAlreadyResolved 若为 true，仅读取已处于 RESOLVED 状态的配置
      * @param collector 输出回调 (mavenName, gav)
      */
@@ -175,6 +178,7 @@ object MavenSyncUploader {
         projects: Collection<Project>,
         config: MavenUploadConfig,
         pluginsRepo: String,
+        explicitRepoByGroupModule: Map<String, String>,
         onlyAlreadyResolved: Boolean,
         collector: (String, String) -> Unit,
     ) {
@@ -187,6 +191,27 @@ object MavenSyncUploader {
             collector(targetRepo, gav)
         }
 
+        fun collectTree(root: ResolvedComponentResult, visited: MutableSet<String>) {
+            val queue = ArrayDeque<ResolvedComponentResult>()
+            queue.addLast(root)
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                val curId = cur.id as? ModuleComponentIdentifier
+                if (curId != null) {
+                    val gav = "${curId.group}:${curId.module}:${curId.version}"
+                    if (!visited.add(gav)) continue
+                    val gm = "${curId.group}:${curId.module}"
+                    if (gm !in explicitRepoByGroupModule) {
+                        addPluginGav(curId.group, gav)
+                    }
+                }
+                for (dep in cur.dependencies) {
+                    val resolved = dep as? ResolvedDependencyResult ?: continue
+                    queue.addLast(resolved.selected)
+                }
+            }
+        }
+
         // 1. Settings 级插件（如 settings.gradle.kts 中 plugins {} 声明的插件及其传递依赖）
         for (gav in MavenSyncRegistry.snapshotSettingsPluginGavs()) {
             val group = gav.substringBefore(':', "")
@@ -195,8 +220,10 @@ object MavenSyncUploader {
             }
         }
 
-        // 2. 各工程 buildscript.configurations（含 plugins {} Marker POM、实现 JAR 与全部构建期传递依赖）
-        //    以及 Gradle/Kotlin/Android 编译器与构建期工具配置
+        val visitedCompanions = hashSetOf<String>()
+
+        // 2. 各工程 buildscript.configurations（含 plugins {} Marker POM、实现 JAR 与全部构建期传递依赖）、
+        //    构建期编译器/注解处理器工具配置，以及插件隐式注入的伴生库（ViewBinding/DataBinding/Parcelize 等）
         for (project in projects) {
             for (cfg in project.buildscript.configurations) {
                 if (!cfg.isCanBeResolved) continue
@@ -210,19 +237,35 @@ object MavenSyncUploader {
 
             for (cfg in project.configurations) {
                 if (!cfg.isCanBeResolved) continue
-                if (!isBuildToolConfiguration(cfg.name)) continue
                 if (onlyAlreadyResolved && cfg.state != Configuration.State.RESOLVED) continue
-                val allComponents = runCatching { cfg.incoming.resolutionResult.allComponents }.getOrNull() ?: continue
-                for (comp in allComponents) {
-                    val id = comp.id as? ModuleComponentIdentifier ?: continue
-                    addPluginGav(id.group, "${id.group}:${id.module}:${id.version}")
+                val lowerName = cfg.name.lowercase()
+                if (lowerName.contains("dokka")) continue
+
+                if (isBuildToolConfiguration(cfg.name)) {
+                    val allComponents = runCatching { cfg.incoming.resolutionResult.allComponents }.getOrNull() ?: continue
+                    for (comp in allComponents) {
+                        val id = comp.id as? ModuleComponentIdentifier ?: continue
+                        val gm = "${id.group}:${id.module}"
+                        if (gm !in explicitRepoByGroupModule) {
+                            addPluginGav(id.group, "${id.group}:${id.module}:${id.version}")
+                        }
+                    }
+                } else if (lowerName.contains("compileclasspath") || lowerName.contains("runtimeclasspath")) {
+                    val allComponents = runCatching { cfg.incoming.resolutionResult.allComponents }.getOrNull() ?: continue
+                    for (comp in allComponents) {
+                        val id = comp.id as? ModuleComponentIdentifier ?: continue
+                        if (isPluginInjectedCompanionLibrary(id.group, id.module)) {
+                            collectTree(comp, visitedCompanions)
+                        }
+                    }
                 }
             }
         }
     }
 
     /**
-     * 判断配置名是否属于 Gradle / Kotlin / Android 构建期编译器与插件工具配置（如 Kotlin 编译器、KAPT Worker、AAPT2、Lint 等）。
+     * 判断配置名是否属于 Gradle / Kotlin / Android 构建期编译器、注解处理器与插件工具配置
+     * （如 Kotlin 编译器、KAPT/KSP 注解处理器、AAPT2、Lint 等）。
      *
      * @param configName Gradle Configuration 名称
      * @return 属于构建期工具配置返回 true
@@ -235,7 +278,26 @@ object MavenSyncUploader {
             lower == "kotlinkaptworkerdependencies" ||
             lower.startsWith("kotlinscriptdef") ||
             lower == "_internal_aapt2_binary" ||
-            lower == "lintclasspath"
+            lower == "lintclasspath" ||
+            lower == "kapt" ||
+            lower.startsWith("kaptclasspath") ||
+            lower.endsWith("_kaptclasspath") ||
+            lower.endsWith("annotationprocessorclasspath") ||
+            lower.startsWith("ksp")
+    }
+
+    /**
+     * 判断依赖是否属于由 AGP / Kotlin 等构建插件自动隐式注入到业务类路径的伴生运行时库
+     * （此类库通常不出现在用户的 libs.versions.toml 中，但纯私服构建必须具备）。
+     *
+     * @param group Maven groupId
+     * @param module Maven artifactId
+     * @return 属于插件隐式注入伴生库返回 true
+     */
+    private fun isPluginInjectedCompanionLibrary(group: String, module: String): Boolean {
+        return group == "androidx.databinding" ||
+            (group == "org.jetbrains.kotlin" &&
+                (module == "kotlin-parcelize-runtime" || module == "kotlin-android-extensions-runtime"))
     }
 
     /**
