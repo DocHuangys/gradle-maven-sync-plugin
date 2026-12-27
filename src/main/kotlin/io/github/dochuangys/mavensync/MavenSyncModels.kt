@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @property username 私有 Maven 上传用户名
  * @property password 私有 Maven 上传密码
  * @property repoUrls 逻辑仓库名到上传 URL 的映射（配置键格式：repo.<mavenName>=http://...）
+ * @property transitiveRoutes 传递依赖 group 前缀路由规则（配置键格式：route.<mavenName>=androidx.*,com.google.*）
  * @property defaultTransitiveRepo 可选公共传递依赖归口仓库名；留空时传递依赖默认跟随父依赖的 mavenName
  * @property gradleDistUploadUrl 可选私有 Gradle 发行包上传/检查地址（位于 gradle/maven-upload.properties 的 gradleDist.uploadUrl）
  */
@@ -27,6 +28,7 @@ data class MavenUploadConfig(
     val username: String,
     val password: String,
     val repoUrls: Map<String, String>,
+    val transitiveRoutes: Map<String, List<String>>,
     val defaultTransitiveRepo: String?,
     val gradleDistUploadUrl: String?,
 ) {
@@ -45,6 +47,60 @@ data class MavenUploadConfig(
      * @return 已配置的上传 URL；若未配置则返回 null
      */
     fun resolveUploadUrl(mavenName: String): String? = repoUrls[mavenName]
+
+    /**
+     * 根据传递子依赖的 groupId 匹配 route.<mavenName> 规则；多个规则同时命中时按更具体/更长前缀优先。
+     *
+     * 支持三种模式：
+     * - 精确匹配：如 `junit` 仅匹配 `junit`
+     * - 包前缀通配：如 `androidx.*` 匹配 `androidx` 及 `androidx.*` 所有子包
+     * - 通用前缀通配：如 `org.jetbrains.kotlin*` 匹配所有以 `org.jetbrains.kotlin` 开头的 group
+     *
+     * @param groupId 传递子依赖的 Maven groupId
+     * @return 命中的逻辑仓库名（且已在 repo.* 中配置了上传地址）；未命中返回 null
+     */
+    fun resolveTransitiveRoute(groupId: String): String? {
+        if (groupId.isBlank() || transitiveRoutes.isEmpty()) return null
+        var bestRepo: String? = null
+        var bestScore = -1
+
+        for ((mavenName, patterns) in transitiveRoutes) {
+            if (resolveUploadUrl(mavenName) == null) continue
+            for (pattern in patterns) {
+                val score = matchGroupPatternScore(groupId, pattern)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestRepo = mavenName
+                }
+            }
+        }
+        return bestRepo
+    }
+
+    /**
+     * 计算 groupId 对单条路由模式的匹配得分（未命中返回 -1；精确匹配得分最高，其次按匹配前缀长度递增）。
+     *
+     * @param groupId 实际 groupId
+     * @param rawPattern 路由规则条目
+     * @return 匹配优先级分数，-1 表示不匹配
+     */
+    private fun matchGroupPatternScore(groupId: String, rawPattern: String): Int {
+        val pattern = rawPattern.trim()
+        if (pattern.isEmpty()) return -1
+        return when {
+            pattern.endsWith(".*") -> {
+                val base = pattern.removeSuffix(".*")
+                if (groupId == base || groupId.startsWith("$base.")) base.length + 1 else -1
+            }
+            pattern.endsWith("*") -> {
+                val prefix = pattern.removeSuffix("*")
+                if (groupId.startsWith(prefix)) prefix.length else -1
+            }
+            else -> {
+                if (groupId == pattern) Int.MAX_VALUE else -1
+            }
+        }
+    }
 }
 
 /**
@@ -182,6 +238,7 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
             username = "",
             password = "",
             repoUrls = emptyMap(),
+            transitiveRoutes = emptyMap(),
             defaultTransitiveRepo = null,
             gradleDistUploadUrl = null,
         )
@@ -205,12 +262,26 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
     val gradleDistUploadUrl = rawGradleDistUpload.takeIf { it.isNotEmpty() }?.let { if (it.endsWith("/")) it else "$it/" }
 
     val repos = linkedMapOf<String, String>()
+    val routes = linkedMapOf<String, List<String>>()
     for (name in uploadProps.stringPropertyNames()) {
-        if (!name.startsWith("repo.")) continue
-        val mavenName = name.removePrefix("repo.").trim()
-        val rawUrl = uploadProps.getProperty(name)?.trim().orEmpty()
-        if (mavenName.isNotEmpty() && rawUrl.isNotEmpty()) {
-            repos[mavenName] = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
+        when {
+            name.startsWith("repo.") -> {
+                val mavenName = name.removePrefix("repo.").trim()
+                val rawUrl = uploadProps.getProperty(name)?.trim().orEmpty()
+                if (mavenName.isNotEmpty() && rawUrl.isNotEmpty()) {
+                    repos[mavenName] = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
+                }
+            }
+            name.startsWith("route.") -> {
+                val mavenName = name.removePrefix("route.").trim()
+                val patterns = uploadProps.getProperty(name)?.split(",")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+                if (mavenName.isNotEmpty() && patterns.isNotEmpty()) {
+                    routes[mavenName] = patterns
+                }
+            }
         }
     }
 
@@ -220,6 +291,7 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
         username = username,
         password = password,
         repoUrls = repos,
+        transitiveRoutes = routes,
         defaultTransitiveRepo = defaultTransitive,
         gradleDistUploadUrl = gradleDistUploadUrl,
     )

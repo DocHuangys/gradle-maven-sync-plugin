@@ -128,6 +128,7 @@ object MavenSyncUploader {
                             collectTransitiveGavs(
                                 rootComponent = comp,
                                 parentMavenName = reg.mavenName,
+                                config = config,
                                 explicitRepoByGroupModule = explicitRepoByGroupModule,
                                 defaultTransitiveRepo = defaultTransitiveRepo,
                                 collector = ::addGav,
@@ -148,10 +149,15 @@ object MavenSyncUploader {
     }
 
     /**
-     * 从指定已解析组件节点出发，广度优先遍历其全部传递子依赖并按归属优先级分派到对应逻辑仓库。
+     * 从指定已解析组件节点出发，广度优先遍历其全部传递子依赖并按 4 级归属优先级分派到对应逻辑仓库：
+     * 1. 子依赖自身显式标注了 mavenName -> 走其自身仓库
+     * 2. 子依赖 group 命中 route.<mavenName> 前缀路由规则 -> 走命中仓库
+     * 3. 配置了 defaultTransitiveRepo -> 走统一传递归口仓库
+     * 4. 以上均未命中 -> 默认跟随 parentMavenName
      *
      * @param rootComponent 已解析的父组件节点
      * @param parentMavenName 父组件显式指定的目标逻辑仓库名
+     * @param config 私有 Maven 上传配置（含 route.* 路由规则）
      * @param explicitRepoByGroupModule 全项目显式标注了 mavenName 的 group:module 映射（优先级最高）
      * @param defaultTransitiveRepo 可选公共传递依赖仓库名（为空时默认跟随 parentMavenName）
      * @param collector 输出回调 (mavenName, gav)
@@ -159,6 +165,7 @@ object MavenSyncUploader {
     private fun collectTransitiveGavs(
         rootComponent: ResolvedComponentResult,
         parentMavenName: String,
+        config: MavenUploadConfig,
         explicitRepoByGroupModule: Map<String, String>,
         defaultTransitiveRepo: String?,
         collector: (String, String) -> Unit,
@@ -178,6 +185,7 @@ object MavenSyncUploader {
 
                 val childGm = "${childId.group}:${childId.module}"
                 val targetRepo = explicitRepoByGroupModule[childGm]
+                    ?: config.resolveTransitiveRoute(childId.group)
                     ?: defaultTransitiveRepo
                     ?: parentMavenName
                 collector(targetRepo, childGav)

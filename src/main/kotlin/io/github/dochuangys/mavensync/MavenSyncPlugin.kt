@@ -185,6 +185,12 @@ class MavenSyncPlugin : Plugin<Project> {
             errors.add("gradle/maven-upload.properties 中的 defaultTransitiveRepo=\"$defaultRepo\" 未配置对应的 repo.$defaultRepo")
         }
 
+        for (routeRepo in config.transitiveRoutes.keys) {
+            if (config.resolveUploadUrl(routeRepo) == null) {
+                errors.add("gradle/maven-upload.properties 中的 route.$routeRepo 未配置对应的 repo.$routeRepo")
+            }
+        }
+
         for (reg in registrations) {
             if (config.resolveUploadUrl(reg.mavenName) == null) {
                 errors.add(

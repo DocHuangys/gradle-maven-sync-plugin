@@ -18,8 +18,15 @@
 publicUrl=http://your-maven-host:8081/repository/maven-public/
 
 # 分仓推送白名单（只要本文件存在，所有声明的 mavenName 必须在此匹配，否则构建报错）
-repo.maven-thirdparty=http://your-maven-host:8081/repository/maven-thirdparty/
-repo.maven-github=http://your-maven-host:8081/repository/maven-github/
+repo.maven-google=http://your-maven-host:8081/repository/maven-google/
+repo.maven-jitpack=http://your-maven-host:8081/repository/maven-jitpack/
+repo.maven-third=http://your-maven-host:8081/repository/maven-third/
+
+# 可选：传递依赖按 groupId 自动分仓规则（逗号分隔，支持 prefix.* / prefix* / 精确匹配，最长前缀优先）
+route.maven-google=androidx.*,com.google.*
+route.maven-jitpack=com.github.*,com.gitee.*
+# 可选：未匹配上述规则的其余传递依赖统一归口仓库（不配则跟随父依赖仓库）
+defaultTransitiveRepo=maven-third
 
 # 可选：私有 Gradle 发行包上传/检查地址（raw hosted 仓库支持自动下载并 PUT 推送，成功后打印可替换的 distributionUrl 提示）
 gradleDist.uploadUrl=http://your-maven-host:8081/repository/gradle-distributions/
@@ -56,13 +63,14 @@ mavenSync.autoSync=true
 
 ### 5. 标注需要推送的依赖（两种方式，支持混用）
 
-> **核心命名对应关系**：**`repo.<名字>` ↔ `sync-<名字>` ↔ `mavenName = "<名字>"`**
+> **核心命名对应关系**：**`repo.<名字>` ↔ `sync-<名字>` ↔ `route.<名字>` ↔ `mavenName = "<名字>"`**
 >
 > | 所在文件 | 写法示例 | 前缀说明 | 对应的 `mavenName` |
 > | :--- | :--- | :--- | :--- |
-> | `gradle/maven-upload.properties` | `repo.maven-github=http://...` | 固定前缀 `repo.`（标识仓库地址） | `maven-github` |
-> | `gradle/libs.versions.toml` `[bundles]` | `sync-maven-github = ["xpopup"]` | 固定前缀 `sync-`（标识同步分组） | `maven-github` |
-> | 模块 `build.gradle.kts` | `mavenName = "maven-github"` | 无前缀，直接写仓库名 | `maven-github` |
+> | `gradle/maven-upload.properties` | `repo.maven-jitpack=http://...` | 固定前缀 `repo.`（标识仓库地址） | `maven-jitpack` |
+> | `gradle/maven-upload.properties` | `route.maven-google=androidx.*,com.google.*` | 固定前缀 `route.`（可选，传递依赖按 group 分流） | `maven-google` |
+> | `gradle/libs.versions.toml` `[bundles]` | `sync-maven-jitpack = ["xpopup"]` | 固定前缀 `sync-`（标识同步分组） | `maven-jitpack` |
+> | 模块 `build.gradle.kts` | `mavenName = "maven-jitpack"` | 无前缀，直接写仓库名 | `maven-jitpack` |
 >
 > 只要 `gradle/maven-upload.properties` 存在，三者名称必须严格一致，未在 `repo.*` 中配置的 `mavenName` 会在配置阶段直接报错。
 

@@ -97,4 +97,33 @@ class MavenSyncPluginCoreTest {
         assertEquals("deployer", withCreds.username)
         assertEquals("secret", withCreds.password)
     }
+
+    @Test
+    fun resolveTransitiveRouteHonorsSpecificityAndPatterns() {
+        val rootDir = tempFolder.newFolder("route-project")
+        val gradleDir = File(rootDir, "gradle").apply { mkdirs() }
+        File(gradleDir, "maven-upload.properties").writeText(
+            """
+            repo.maven-google=http://127.0.0.1:8081/repository/maven-google/
+            repo.maven-jitpack=http://127.0.0.1:8081/repository/maven-jitpack/
+            repo.maven-third=http://127.0.0.1:8081/repository/maven-third/
+            route.maven-google=androidx.*,com.google.*
+            route.maven-jitpack=com.github.*,com.gitee.*
+            route.maven-third=com.google.code.gson,org.jetbrains.kotlin*
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+
+        val cfg = loadMavenUploadConfig(rootDir)
+        assertEquals("maven-google", cfg.resolveTransitiveRoute("androidx.core"))
+        assertEquals("maven-google", cfg.resolveTransitiveRoute("androidx.lifecycle.runtime"))
+        assertEquals("maven-google", cfg.resolveTransitiveRoute("com.google.android.material"))
+        // 精确匹配优先于 com.google.* 通配
+        assertEquals("maven-third", cfg.resolveTransitiveRoute("com.google.code.gson"))
+        // 通用前缀通配
+        assertEquals("maven-third", cfg.resolveTransitiveRoute("org.jetbrains.kotlin"))
+        assertEquals("maven-third", cfg.resolveTransitiveRoute("org.jetbrains.kotlinx"))
+        assertEquals("maven-jitpack", cfg.resolveTransitiveRoute("com.github.getActivity"))
+        assertEquals(null, cfg.resolveTransitiveRoute("com.squareup.okhttp3"))
+    }
 }
