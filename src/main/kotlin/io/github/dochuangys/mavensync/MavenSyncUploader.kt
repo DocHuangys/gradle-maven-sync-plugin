@@ -310,9 +310,8 @@ object MavenSyncUploader {
         forceCheck: Boolean = false,
         dryRun: Boolean = false,
     ) {
-        val uploadBaseUrl = config.gradleDistUploadUrl
-        val readonlyBaseUrl = config.warmupGradleDistUrl
-        val effectiveBaseUrl = uploadBaseUrl ?: readonlyBaseUrl ?: return
+        val uploadBaseUrl = config.gradleDistUploadUrl ?: return
+        val effectiveBaseUrl = uploadBaseUrl
 
         val wrapperPropsFile = File(rootDir, "gradle/wrapper/gradle-wrapper.properties")
         if (!wrapperPropsFile.isFile) return

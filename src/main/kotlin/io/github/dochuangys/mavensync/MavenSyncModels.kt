@@ -19,8 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @property password 私有 Maven 上传密码
  * @property repoUrls 逻辑仓库名到上传 URL 的映射（配置键格式：repo.<mavenName>=http://...）
  * @property defaultTransitiveRepo 可选公共传递依赖归口仓库名；留空时传递依赖默认跟随父依赖的 mavenName
- * @property gradleDistUploadUrl 可选私有 Gradle 发行包上传地址（位于 gradle/maven-upload.properties 的 gradleDist.uploadUrl，支持 raw hosted 推送与 raw proxy 预热）
- * @property warmupGradleDistUrl 可选私有 Gradle 发行包只读预热地址（位于 gradle.properties 的 mavenSync.gradleDistUrl）
+ * @property gradleDistUploadUrl 可选私有 Gradle 发行包上传/检查地址（位于 gradle/maven-upload.properties 的 gradleDist.uploadUrl）
  */
 data class MavenUploadConfig(
     val configFileExists: Boolean,
@@ -30,7 +29,6 @@ data class MavenUploadConfig(
     val repoUrls: Map<String, String>,
     val defaultTransitiveRepo: String?,
     val gradleDistUploadUrl: String?,
-    val warmupGradleDistUrl: String?,
 ) {
     /**
      * 判断当前机器是否具备实际执行 HTTP PUT 上传的条件（具备账号密码，且配置了至少一个依赖仓库或 Gradle 发行包上传地址）。
@@ -171,19 +169,10 @@ object MavenSyncRegistry {
  * @return 解析后的 [MavenUploadConfig]
  */
 fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
-    val gradleProps = Properties().apply {
-        val gp = File(rootDir, "gradle.properties")
-        if (gp.isFile) gp.inputStream().use { load(it) }
-    }
     val localProps = Properties().apply {
         val lp = File(rootDir, "local.properties")
         if (lp.isFile) lp.inputStream().use { load(it) }
     }
-
-    val rawGradleDist = localProps.getProperty("mavenSync.gradleDistUrl")?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: gradleProps.getProperty("mavenSync.gradleDistUrl")?.trim().orEmpty()
-    val gradleDistUrl = rawGradleDist.takeIf { it.isNotEmpty() }?.let { if (it.endsWith("/")) it else "$it/" }
 
     val uploadPropsFile = File(rootDir, "gradle/maven-upload.properties")
     if (!uploadPropsFile.isFile) {
@@ -195,7 +184,6 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
             repoUrls = emptyMap(),
             defaultTransitiveRepo = null,
             gradleDistUploadUrl = null,
-            warmupGradleDistUrl = gradleDistUrl,
         )
     }
 
@@ -234,6 +222,5 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
         repoUrls = repos,
         defaultTransitiveRepo = defaultTransitive,
         gradleDistUploadUrl = gradleDistUploadUrl,
-        warmupGradleDistUrl = gradleDistUrl,
     )
 }

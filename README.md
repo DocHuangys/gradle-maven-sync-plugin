@@ -6,28 +6,42 @@
 
 | 插件 ID | 挂载位置 | 职责 |
 | :--- | :--- | :--- |
-| `io.github.dochuangys.maven-settings` | `settings.gradle.kts` | 自动执行 800ms TCP 快速探测：内网私有仓库可达时置顶为首选源；外地或私服停服时自动回退公网仓库，不中断构建。 |
-| `io.github.dochuangys.maven-sync` | 根 `build.gradle.kts` | 支持在 `libs.versions.toml` 的 `[bundles]`（`sync-<mavenName>`）或模块 `build.gradle.kts` 中显式指定 `mavenName`，自动将依赖连同传递依赖、Parent POM、BOM、`.module`（含 KMP `name->url` 映射）按仓增量推送至私有 Maven；当 `gradle/maven-upload.properties` 存在时执行强制 `mavenName` 合法性校验。 |
+| `io.github.dochuangys.maven-settings` | `settings.gradle.kts` | 读取 `gradle/maven-upload.properties` 中的 `publicUrl`，执行 800ms TCP 快速探测：私服可达时自动置顶为首选源；外地或私服停服时自动回退公网源。 |
+| `io.github.dochuangys.maven-sync` | 根 `build.gradle.kts` | 当 `gradle/maven-upload.properties` 存在时强制校验所有 `mavenName` 合法性；支持通过 `libs.versions.toml` `[bundles]`（`sync-<mavenName>`）或依赖 DSL 参数 `mavenName` 将依赖连同传递依赖、Parent POM、BOM、`.module`（含 KMP 映射）按仓增量推送，并支持通过 `gradleDist.uploadUrl` 自动同步 Gradle 发行包。 |
 
-## 快速接入
+## 快速接入（只需 1 个配置文件 + 2 处插件引入）
 
-### 1. 配置 `gradle.properties`（提交 Git，全员生效）
+### 1. 创建唯一仓库配置文件 `gradle/maven-upload.properties`（提交 Git）
+所有拉取地址、推送分仓白名单和 Gradle 发行包地址统一收口于此：
 ```properties
-# 内网免代理（防止本机 HTTP 代理拦截内网私服）
-systemProp.http.nonProxyHosts=localhost|127.0.0.1|192.168.*|10.*
-systemProp.https.nonProxyHosts=localhost|127.0.0.1|192.168.*|10.*
+# 公共拉取地址（全员默认生效；本机可在 local.properties 用 mavenSync.publicUrl 覆写或置空禁用）
+publicUrl=http://your-maven-host:8081/repository/maven-public/
 
-# 私有 Maven 公共拉取地址（全工程唯一拉取入口）
-mavenSync.publicUrl=http://your-maven-host:8081/repository/maven-public/
+# 分仓推送白名单（只要本文件存在，所有声明的 mavenName 必须在此匹配，否则构建报错）
+repo.maven-thirdparty=http://your-maven-host:8081/repository/maven-thirdparty/
+repo.maven-github=http://your-maven-host:8081/repository/maven-github/
+
+# 可选：私有 Gradle 发行包上传/检查地址（raw hosted 仓库支持自动下载并 PUT 推送，成功后打印可替换的 distributionUrl 提示）
+gradleDist.uploadUrl=http://your-maven-host:8081/repository/gradle-distributions/
 ```
 
-### 2. 配置 `settings.gradle.kts`
+> 若开发机启用了本地 HTTP 代理，建议在 `gradle.properties` 中加上免代理规则避免拦截内网私服：
+> ```properties
+> systemProp.http.nonProxyHosts=localhost|127.0.0.1|192.168.*|10.*
+> systemProp.https.nonProxyHosts=localhost|127.0.0.1|192.168.*|10.*
+> ```
+
+### 2. 在 `settings.gradle.kts` 启用 `maven-settings`
 ```kotlin
 pluginManagement {
+    // 复用 gradle/maven-upload.properties 中的 publicUrl（支持 local.properties 覆写）加载自定义插件
     val privateMavenUrl = java.util.Properties().apply {
-        settingsDir.resolve("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-    }.getProperty("mavenSync.publicUrl")?.trim()
-        ?: providers.gradleProperty("mavenSync.publicUrl").orNull?.trim().orEmpty()
+        settingsDir.resolve("gradle/maven-upload.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+        settingsDir.resolve("local.properties").takeIf { it.isFile }?.inputStream()?.use { p ->
+            java.util.Properties().apply { load(p) }.getProperty("mavenSync.publicUrl")?.let { setProperty("publicUrl", it) }
+        }
+    }.getProperty("publicUrl")?.trim().orEmpty()
+
     repositories {
         if (privateMavenUrl.isNotEmpty()) {
             maven {
@@ -50,42 +64,31 @@ plugins {
 }
 ```
 
-### 3. 配置根 `build.gradle.kts`
+### 3. 在根 `build.gradle.kts` 启用 `maven-sync`
 ```kotlin
 plugins {
     id("io.github.dochuangys.maven-sync")
 }
 ```
 
-### 4. 配置目标仓库白名单 `gradle/maven-upload.properties`（提交 Git）
-只要存在本文件，插件会在配置阶段严格校验所有声明的 `mavenName`，未匹配将立即报错阻断构建：
-```properties
-repo.maven-thirdparty=http://your-maven-host:8081/repository/maven-thirdparty/
-repo.maven-github=http://your-maven-host:8081/repository/maven-github/
-
-# 可选：私有 Gradle 发行包上传仓库地址（raw hosted 仓库）；
-# 若远端尚未包含当前项目的 gradle-xx-bin.zip，插件会自动获取并 PUT 推送，成功后打印可替换的 distributionUrl 提示
-gradleDist.uploadUrl=http://your-maven-host:8081/repository/gradle-distributions/
-```
-
-### 5. 在上传机本机配置 `local.properties`（不提交 Git）
-仅负责向私有 Maven 推送依赖的电脑配置凭证与自动同步开关；其他同事无需配置即可正常校验与拉取：
+### 4. 仅在负责上传的电脑配置 `local.properties`（不提交 Git）
+其他同事无需配置任何内容即可自动拉取与校验；仅上传机配置凭证与开关：
 ```properties
 mavenSync.username=admin
 mavenSync.password=your-password
 mavenSync.autoSync=true
 ```
 
-### 6. 指定需要推送的依赖（两种方式，支持混用）
+### 5. 标注需要推送的依赖（两种方式，支持混用）
 
-#### 方式一（推荐，零修改子模块 `build.gradle.kts`）：在 `gradle/libs.versions.toml` 的 `[bundles]` 中声明 `sync-<mavenName>`
+#### 方式一（推荐，不改子模块 `build.gradle.kts`）：在 `gradle/libs.versions.toml` `[bundles]` 中声明 `sync-<mavenName>`
 ```toml
 [bundles]
 sync-maven-github = ["xpopup", "easywindow", "toaster"]
 sync-maven-thirdparty = ["lottie", "coil3"]
 ```
 
-#### 方式二：在子模块 `build.gradle.kts` 中显式传 `mavenName`（免 `import`，优先级高于 `[bundles]`）
+#### 方式二：在子模块 `build.gradle.kts` 显式传 `mavenName`（免 `import`，优先级高于 `[bundles]`）
 ```kotlin
 dependencies {
     implementation(libs.easywindow, mavenName = "maven-github")
@@ -93,21 +96,21 @@ dependencies {
 }
 ```
 
-### 7. 手动推送命令
+### 6. 手动推送命令
 ```bash
-# 增量推送所有已标注依赖及其传递依赖
+# 增量推送所有已标注依赖及其传递依赖 + 同步 Gradle 发行包
 ./gradlew syncDepsToMaven
 
 # 演练统计（不实际上传）
 ./gradlew syncDepsToMaven -PdryRun=true
 
-# 忽略本地已同步索引，强制向远端核对补传
+# 忽略本地索引，强制向远端核对补传
 ./gradlew syncDepsToMaven -PforceReupload=true
 ```
 
 ## 插件开发与发布
 
-在本地 `local.properties`（不提交 Git）中配置发布目标仓库与凭证：
+在插件工程本地 `local.properties`（不提交 Git）中配置发布目标仓库与凭证：
 ```properties
 publish.releaseUrl=http://your-maven-host:8081/repository/maven-releases/
 publish.snapshotUrl=http://your-maven-host:8081/repository/maven-snapshots/

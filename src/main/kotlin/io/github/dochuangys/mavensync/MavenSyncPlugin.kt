@@ -114,7 +114,9 @@ class MavenSyncPlugin : Plugin<Project> {
             target.gradle.buildFinished {
                 runCatching {
                     val config = loadMavenUploadConfig(rootDir)
-                    if (config.enabled || !config.warmupGradleDistUrl.isNullOrBlank()) {
+                    if (!config.enabled || !config.isReady()) return@buildFinished
+
+                    if (!config.gradleDistUploadUrl.isNullOrBlank()) {
                         MavenSyncUploader.syncGradleDistributionIfNeeded(
                             rootDir = rootDir,
                             gradleUserHome = target.gradle.gradleUserHomeDir,
@@ -123,8 +125,6 @@ class MavenSyncPlugin : Plugin<Project> {
                             dryRun = false,
                         )
                     }
-
-                    if (!config.enabled || !config.isReady()) return@buildFinished
                     val registrations = collectEffectiveRegistrations(rootDir)
                     if (registrations.isEmpty()) return@buildFinished
 
