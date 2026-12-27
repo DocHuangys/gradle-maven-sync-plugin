@@ -58,6 +58,10 @@ plugins {
 ```properties
 repo.maven-thirdparty=http://your-maven-host:8081/repository/maven-thirdparty/
 repo.maven-github=http://your-maven-host:8081/repository/maven-github/
+
+# 可选：私有 Gradle 发行包上传仓库地址（raw hosted 仓库）；
+# 若远端尚未包含当前项目的 gradle-xx-bin.zip，插件会自动获取并 PUT 推送，成功后打印可替换的 distributionUrl 提示
+gradleDist.uploadUrl=http://your-maven-host:8081/repository/gradle-distributions/
 ```
 
 ### 5. 在上传机本机配置 `local.properties`（不提交 Git）

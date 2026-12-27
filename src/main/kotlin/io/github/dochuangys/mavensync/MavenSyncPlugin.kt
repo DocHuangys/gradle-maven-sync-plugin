@@ -62,43 +62,46 @@ class MavenSyncPlugin : Plugin<Project> {
                         "未检测到有效的私有 Maven 上传凭证或仓库配置：请在 gradle/maven-upload.properties 配置 repo.<mavenName>，并在 local.properties 配置 mavenSync.username 与 mavenSync.password。",
                     )
                 }
-                if (registrations.isEmpty()) {
-                    println("[MavenSync] 当前工程没有任何在 libs.versions.toml [bundles] (sync-*) 或 build.gradle.kts 中标注 mavenName 的依赖，无需推送。")
-                    return@doLast
-                }
-
                 val forceReupload = target.providers.gradleProperty("forceReupload").orNull.equals("true", ignoreCase = true)
                 val skipMetadataBackfill = target.providers.gradleProperty("skipMetadataBackfill").orNull.equals("true", ignoreCase = true)
                 val dryRun = target.providers.gradleProperty("dryRun").orNull.equals("true", ignoreCase = true)
 
-                val repoToGavs = MavenSyncUploader.resolveGavsByRepo(
-                    projects = target.allprojects,
-                    registrations = registrations,
-                    config = config,
-                    onlyAlreadyResolved = false,
-                )
-                if (repoToGavs.isEmpty()) {
-                    println("[MavenSync] 已登记 ${registrations.size} 条规则，但未能匹配到可解析依赖，已跳过。")
-                    return@doLast
+                if (registrations.isEmpty()) {
+                    println("[MavenSync] 当前工程没有任何在 libs.versions.toml [bundles] (sync-*) 或 build.gradle.kts 中标注 mavenName 的依赖，跳过依赖推送。")
+                } else {
+                    val repoToGavs = MavenSyncUploader.resolveGavsByRepo(
+                        projects = target.allprojects,
+                        registrations = registrations,
+                        config = config,
+                        onlyAlreadyResolved = false,
+                    )
+                    if (repoToGavs.isEmpty()) {
+                        println("[MavenSync] 已登记 ${registrations.size} 条规则，但未能匹配到可解析依赖，已跳过。")
+                    } else {
+                        val startMs = System.currentTimeMillis()
+                        val summaries = MavenSyncUploader.syncRepos(
+                            config = config,
+                            repoToGavs = repoToGavs,
+                            gradleFilesCacheDir = gradleFilesCacheDir,
+                            syncedIndexFile = syncedIndexFile,
+                            backfillDir = backfillDir,
+                            forceReupload = forceReupload,
+                            skipMetadataBackfill = skipMetadataBackfill,
+                            dryRun = dryRun,
+                        )
+                        val elapsedSec = String.format("%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+                        printSummaries("MavenSync", summaries, elapsedSec)
+                    }
                 }
 
-                val startMs = System.currentTimeMillis()
-                val summaries = MavenSyncUploader.syncRepos(
+                // 同步/检查当前项目所需的 Gradle 发行包（gradle-xx-bin.zip），成功或已存在时打印可切换的 distributionUrl
+                MavenSyncUploader.syncGradleDistributionIfNeeded(
+                    rootDir = rootDir,
+                    gradleUserHome = target.gradle.gradleUserHomeDir,
                     config = config,
-                    repoToGavs = repoToGavs,
-                    gradleFilesCacheDir = gradleFilesCacheDir,
-                    syncedIndexFile = syncedIndexFile,
-                    backfillDir = backfillDir,
-                    forceReupload = forceReupload,
-                    skipMetadataBackfill = skipMetadataBackfill,
+                    forceCheck = true,
                     dryRun = dryRun,
                 )
-                val elapsedSec = String.format("%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
-                printSummaries("MavenSync", summaries, elapsedSec)
-
-                if (!dryRun) {
-                    MavenSyncUploader.warmupGradleDistributionIfNeeded(rootDir, config.warmupGradleDistUrl)
-                }
             }
         }
 
@@ -111,7 +114,15 @@ class MavenSyncPlugin : Plugin<Project> {
             target.gradle.buildFinished {
                 runCatching {
                     val config = loadMavenUploadConfig(rootDir)
-                    MavenSyncUploader.warmupGradleDistributionIfNeeded(rootDir, config.warmupGradleDistUrl)
+                    if (config.enabled || !config.warmupGradleDistUrl.isNullOrBlank()) {
+                        MavenSyncUploader.syncGradleDistributionIfNeeded(
+                            rootDir = rootDir,
+                            gradleUserHome = target.gradle.gradleUserHomeDir,
+                            config = config,
+                            forceCheck = false,
+                            dryRun = false,
+                        )
+                    }
 
                     if (!config.enabled || !config.isReady()) return@buildFinished
                     val registrations = collectEffectiveRegistrations(rootDir)

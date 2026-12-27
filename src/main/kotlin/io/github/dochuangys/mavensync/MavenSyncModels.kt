@@ -19,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
  * @property password 私有 Maven 上传密码
  * @property repoUrls 逻辑仓库名到上传 URL 的映射（配置键格式：repo.<mavenName>=http://...）
  * @property defaultTransitiveRepo 可选公共传递依赖归口仓库名；留空时传递依赖默认跟随父依赖的 mavenName
- * @property warmupGradleDistUrl 可选私有 Gradle 发行包仓库地址（用于 Sync 结束时自动预热缓存）
+ * @property gradleDistUploadUrl 可选私有 Gradle 发行包上传地址（位于 gradle/maven-upload.properties 的 gradleDist.uploadUrl，支持 raw hosted 推送与 raw proxy 预热）
+ * @property warmupGradleDistUrl 可选私有 Gradle 发行包只读预热地址（位于 gradle.properties 的 mavenSync.gradleDistUrl）
  */
 data class MavenUploadConfig(
     val configFileExists: Boolean,
@@ -28,14 +29,16 @@ data class MavenUploadConfig(
     val password: String,
     val repoUrls: Map<String, String>,
     val defaultTransitiveRepo: String?,
+    val gradleDistUploadUrl: String?,
     val warmupGradleDistUrl: String?,
 ) {
     /**
-     * 判断当前机器是否具备实际执行 HTTP PUT 上传的条件（具备账号密码与至少一个目标仓库）。
+     * 判断当前机器是否具备实际执行 HTTP PUT 上传的条件（具备账号密码，且配置了至少一个依赖仓库或 Gradle 发行包上传地址）。
      *
      * @return 具备完整上传条件返回 true
      */
-    fun isReady(): Boolean = username.isNotBlank() && password.isNotBlank() && repoUrls.isNotEmpty()
+    fun isReady(): Boolean = username.isNotBlank() && password.isNotBlank() &&
+        (repoUrls.isNotEmpty() || !gradleDistUploadUrl.isNullOrBlank())
 
     /**
      * 根据逻辑仓库名查找对应的上传 URL（末尾自动补齐斜杠）。
@@ -191,6 +194,7 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
             password = "",
             repoUrls = emptyMap(),
             defaultTransitiveRepo = null,
+            gradleDistUploadUrl = null,
             warmupGradleDistUrl = gradleDistUrl,
         )
     }
@@ -209,6 +213,8 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
     val enabled = enabledRaw.equals("true", ignoreCase = true)
 
     val defaultTransitive = uploadProps.getProperty("defaultTransitiveRepo")?.trim()?.takeIf { it.isNotEmpty() }
+    val rawGradleDistUpload = uploadProps.getProperty("gradleDist.uploadUrl")?.trim().orEmpty()
+    val gradleDistUploadUrl = rawGradleDistUpload.takeIf { it.isNotEmpty() }?.let { if (it.endsWith("/")) it else "$it/" }
 
     val repos = linkedMapOf<String, String>()
     for (name in uploadProps.stringPropertyNames()) {
@@ -227,6 +233,7 @@ fun loadMavenUploadConfig(rootDir: File): MavenUploadConfig {
         password = password,
         repoUrls = repos,
         defaultTransitiveRepo = defaultTransitive,
+        gradleDistUploadUrl = gradleDistUploadUrl,
         warmupGradleDistUrl = gradleDistUrl,
     )
 }

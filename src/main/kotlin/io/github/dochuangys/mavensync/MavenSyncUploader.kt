@@ -287,59 +287,241 @@ object MavenSyncUploader {
     }
 
     /**
-     * 在 Sync/构建结束时，顺手检测当前项目的 gradle-xx-bin.zip 是否已缓存在私有 Gradle 发行包仓库中；
-     * 若未预热且仓库可达，发一次轻量 HEAD 检查并记录标记避免重复请求。
+     * 自动同步当前项目所需的 Gradle 发行包（gradle-xx-bin.zip）至私有仓库，并在成功后打印可替换的 distributionUrl 提示。
+     *
+     * 完整处理逻辑：
+     * 1. 若配置了 `gradleDist.uploadUrl`（位于 gradle/maven-upload.properties）且具备上传凭证：
+     *    - 先发 HEAD 查重；若远端已存在（200 OK），记录索引并提示可切换 distributionUrl；
+     *    - 若远端不存在（如纯内网 raw hosted 仓库返回 404），自动优先从本地缓存或上游镜像（腾讯云 -> 原始官网地址）
+     *      下载该 gradle-xx-bin.zip 后通过 HTTP PUT 推送至私有仓库，推送成功后打印替换提示并清理本地临时 zip；
+     * 2. 若未配置 `gradleDist.uploadUrl` 但配置了只读 `mavenSync.gradleDistUrl`（如 raw proxy）：
+     *    - 仅执行轻量 HEAD 检查并记录预热标记。
      *
      * @param rootDir 工程根目录
-     * @param gradleDistUrl 私有 Gradle 发行包仓库根地址
+     * @param gradleUserHome 本地 Gradle 用户主目录（用于查找现成缓存 zip）
+     * @param config 私有 Maven 上传配置
+     * @param forceCheck 是否忽略本地已同步标记强制核对（手动执行 syncDepsToMaven 或 -PforceReupload=true 时为 true）
+     * @param dryRun 是否演练模式（仅打印计划不实际下载上传）
      */
-    fun warmupGradleDistributionIfNeeded(rootDir: File, gradleDistUrl: String?) {
-        if (gradleDistUrl.isNullOrBlank()) return
+    fun syncGradleDistributionIfNeeded(
+        rootDir: File,
+        gradleUserHome: File,
+        config: MavenUploadConfig,
+        forceCheck: Boolean = false,
+        dryRun: Boolean = false,
+    ) {
+        val uploadBaseUrl = config.gradleDistUploadUrl
+        val readonlyBaseUrl = config.warmupGradleDistUrl
+        val effectiveBaseUrl = uploadBaseUrl ?: readonlyBaseUrl ?: return
+
         val wrapperPropsFile = File(rootDir, "gradle/wrapper/gradle-wrapper.properties")
         if (!wrapperPropsFile.isFile) return
 
         val props = Properties().apply { wrapperPropsFile.inputStream().use { load(it) } }
-        val distUrl = props.getProperty("distributionUrl")?.trim().orEmpty()
-        if (distUrl.isBlank()) return
+        val currentDistUrl = props.getProperty("distributionUrl")?.trim().orEmpty()
+        if (currentDistUrl.isBlank()) return
+
         val zipName = runCatching {
-            val path = URI.create(distUrl).path
-            path.substringAfterLast('/')
+            URI.create(currentDistUrl).path.substringAfterLast('/')
         }.getOrDefault("")
         if (!zipName.endsWith(".zip", ignoreCase = true)) return
 
-        val targetUrl = "$gradleDistUrl$zipName"
-        val markerFile = File(rootDir, ".gradle/maven-gradle-warmed.txt")
-        val warmedSet = if (markerFile.isFile) {
-            runCatching { markerFile.readLines(StandardCharsets.UTF_8).map { it.trim() }.toMutableSet() }
+        val targetUrl = "$effectiveBaseUrl$zipName"
+        // 若 gradle-wrapper.properties 已经指向该私服地址，则无需再次推送或重复提示
+        if (currentDistUrl.equals(targetUrl, ignoreCase = true)) return
+
+        val markerFile = File(rootDir, ".gradle/maven-gradle-synced.txt")
+        val syncedSet = if (markerFile.isFile) {
+            runCatching { markerFile.readLines(StandardCharsets.UTF_8).map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet() }
                 .getOrDefault(mutableSetOf())
         } else {
             mutableSetOf()
         }
-        if (targetUrl in warmedSet) return
-        if (!isEndpointReachable(targetUrl)) return
+        if (!forceCheck && targetUrl in syncedSet) return
+        if (!isEndpointReachable(targetUrl)) {
+            if (forceCheck) {
+                println("[MavenSync] 私有 Gradle 仓库不可达：$targetUrl，已跳过同步")
+            }
+            return
+        }
+
+        val escapedTargetUrl = escapeForPropertiesUrl(targetUrl)
+        val hasUploadAuth = !uploadBaseUrl.isNullOrBlank() && config.username.isNotBlank() && config.password.isNotBlank()
+        val authHeader = if (hasUploadAuth) {
+            "Basic " + Base64.getEncoder().encodeToString(
+                "${config.username}:${config.password}".toByteArray(StandardCharsets.UTF_8),
+            )
+        } else {
+            null
+        }
+
+        val privateClient = HttpClient.newBuilder()
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build()
 
         runCatching {
-            val client = HttpClient.newBuilder()
-                .proxy(HttpClient.Builder.NO_PROXY)
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build()
-            val headReq = HttpRequest.newBuilder()
+            // 1. 先向私有仓库发 HEAD 查重
+            val headBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(targetUrl))
                 .timeout(Duration.ofSeconds(15))
                 .method("HEAD", HttpRequest.BodyPublishers.noBody())
-                .build()
-            val headResp = client.send(headReq, HttpResponse.BodyHandlers.discarding())
-            if (headResp.statusCode() == 200) {
-                warmedSet.add(targetUrl)
-                markerFile.parentFile?.mkdirs()
-                markerFile.writeText(
-                    warmedSet.sorted().joinToString(System.lineSeparator()) + System.lineSeparator(),
-                    StandardCharsets.UTF_8,
-                )
-                println("[MavenSync] 私有 Gradle 发行包已就绪：$targetUrl")
+            if (authHeader != null) {
+                headBuilder.header("Authorization", authHeader)
             }
+            val headResp = privateClient.send(headBuilder.build(), HttpResponse.BodyHandlers.discarding())
+            if (headResp.statusCode() == 200) {
+                saveGradleSyncedMarker(markerFile, syncedSet, targetUrl)
+                println("[MavenSync] 私有仓库已存在 $zipName，现可以把 gradle/wrapper/gradle-wrapper.properties 中 distributionUrl 地址改为：$escapedTargetUrl")
+                return
+            }
+
+            // 未配置 gradleDist.uploadUrl（仅只读预热）时不执行 PUT
+            if (!hasUploadAuth) return
+            if (headResp.statusCode() == 401 || headResp.statusCode() == 403) {
+                println("[MavenSync] 警告：访问 $targetUrl 鉴权失败(${headResp.statusCode()})，请检查 local.properties 中的 mavenSync.username / mavenSync.password")
+                return
+            }
+            if (dryRun) {
+                println("[MavenSync] (dryRun) 将下载并推送 $zipName 至 $targetUrl")
+                return
+            }
+
+            // 2. 获取本地现成 zip 或从上游高速镜像/官网下载至临时目录
+            val tempCacheDir = File(rootDir, ".gradle/maven-gradle-cache")
+            var downloadedTempFile: File? = null
+            val sourceZip = findExistingLocalGradleZip(gradleUserHome, zipName) ?: run {
+                val destFile = File(tempCacheDir, zipName)
+                println("[MavenSync] 私有仓库尚未包含 $zipName，正在从上游获取以便推送至 $targetUrl ...")
+                if (!downloadGradleZipFromUpstreams(zipName, currentDistUrl, destFile)) {
+                    println("[MavenSync] 警告：未能从上游下载 $zipName，已跳过推送")
+                    return
+                }
+                downloadedTempFile = destFile
+                destFile
+            }
+
+            // 3. 流式 HTTP PUT 推送至私有 raw (hosted) 仓库
+            try {
+                val putReq = HttpRequest.newBuilder()
+                    .uri(URI.create(targetUrl))
+                    .header("Authorization", authHeader!!)
+                    .header("Content-Type", "application/zip")
+                    .timeout(Duration.ofSeconds(180))
+                    .PUT(HttpRequest.BodyPublishers.ofFile(sourceZip.toPath()))
+                    .build()
+                val putResp = privateClient.send(putReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                val code = putResp.statusCode()
+                if (code in 200..299) {
+                    saveGradleSyncedMarker(markerFile, syncedSet, targetUrl)
+                    println("[MavenSync] Gradle 发行包推送成功：$zipName -> $targetUrl")
+                    println("[MavenSync] 现可以把 gradle/wrapper/gradle-wrapper.properties 中 distributionUrl 地址改为：$escapedTargetUrl")
+                } else {
+                    val snippet = putResp.body().replace("\r", " ").replace("\n", " ").take(160)
+                    println("[MavenSync] 警告：推送 $zipName 失败($code)：$snippet（若目标仓库为 raw proxy 只读代理仓，请直接通过 GET 触发缓存或改用 raw hosted 仓库）")
+                }
+            } finally {
+                // 清理本次临时下载的大文件，避免长期占用项目 .gradle 目录空间
+                downloadedTempFile?.delete()
+            }
+        }.onFailure { err ->
+            println("[MavenSync] Gradle 发行包同步跳过（${err.javaClass.simpleName}: ${err.message}）")
         }
+    }
+
+    /**
+     * 将 URL 转换为 gradle-wrapper.properties 习惯的转义格式（如 http\://...）。
+     *
+     * @param url 原始 HTTP/HTTPS 地址
+     * @return 转义后的属性字符串
+     */
+    private fun escapeForPropertiesUrl(url: String): String {
+        return url.replaceFirst("://", "\\://")
+    }
+
+    /**
+     * 持久化已同步的 Gradle 发行包 URL 标记。
+     *
+     * @param markerFile 标记文件路径
+     * @param syncedSet 内存集合
+     * @param targetUrl 已确认同步的目标 URL
+     */
+    private fun saveGradleSyncedMarker(markerFile: File, syncedSet: MutableSet<String>, targetUrl: String) {
+        syncedSet.add(targetUrl)
+        runCatching {
+            markerFile.parentFile?.mkdirs()
+            markerFile.writeText(
+                syncedSet.sorted().joinToString(System.lineSeparator()) + System.lineSeparator(),
+                StandardCharsets.UTF_8,
+            )
+        }
+    }
+
+    /**
+     * 在本地 $GRADLE_USER_HOME/wrapper/dists 中查找是否保留有现成的未删除 zip 压缩包。
+     *
+     * @param gradleUserHome 本地 Gradle 用户主目录
+     * @param zipName 压缩包文件名（如 gradle-8.13-bin.zip）
+     * @return 若存在且大于 1MB 返回该文件，否则返回 null
+     */
+    private fun findExistingLocalGradleZip(gradleUserHome: File, zipName: String): File? {
+        val baseName = zipName.removeSuffix(".zip")
+        val distDir = File(gradleUserHome, "wrapper/dists/$baseName")
+        if (!distDir.isDirectory) return null
+        return distDir.listFiles { f -> f.isDirectory }
+            ?.asSequence()
+            ?.map { File(it, zipName) }
+            ?.firstOrNull { it.isFile && it.length() > 1_048_576L }
+    }
+
+    /**
+     * 按序从上游镜像（国内腾讯云镜像优先，原始官网地址兜底）流式下载 Gradle 发行包至本地临时文件。
+     *
+     * @param zipName 压缩包文件名（如 gradle-8.13-bin.zip）
+     * @param originalDistUrl gradle-wrapper.properties 中的原始下载地址
+     * @param destFile 本地目标保存路径
+     * @return 下载成功且体积大于 1MB 返回 true，否则返回 false
+     */
+    private fun downloadGradleZipFromUpstreams(
+        zipName: String,
+        originalDistUrl: String,
+        destFile: File,
+    ): Boolean {
+        if (destFile.isFile && destFile.length() > 1_048_576L) return true
+        val candidates = linkedSetOf(
+            "https://mirrors.cloud.tencent.com/gradle/$zipName",
+            originalDistUrl,
+        )
+        val client = HttpClient.newBuilder()
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build()
+
+        destFile.parentFile?.mkdirs()
+        val partFile = File(destFile.parentFile, "$zipName.part")
+        for (url in candidates) {
+            val ok = runCatching {
+                partFile.delete()
+                val req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(180))
+                    .GET()
+                    .build()
+                val resp = client.send(req, HttpResponse.BodyHandlers.ofFile(partFile.toPath()))
+                if (resp.statusCode() == 200 && partFile.isFile && partFile.length() > 1_048_576L) {
+                    destFile.delete()
+                    partFile.renameTo(destFile)
+                } else {
+                    partFile.delete()
+                    false
+                }
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        partFile.delete()
+        return false
     }
 
     private fun isUploadableArtifactFile(fileName: String): Boolean {
