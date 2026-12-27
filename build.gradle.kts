@@ -19,7 +19,14 @@ java {
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+        // 对齐 Gradle 8.x 内置 Kotlin 2.0 二进制兼容级别，避免低版本 Gradle 宿主消费插件时元数据不兼容
+        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
 
 // 从本机 local.properties 读取私有发布地址、私服账号密码以及 Gradle Plugin Portal 发布密钥（不提交 Git）

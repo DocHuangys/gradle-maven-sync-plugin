@@ -209,6 +209,22 @@ fun DependencyHandler.runtimeOnly(
 ): Dependency? = mavenSyncDependency("runtimeOnly", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
 
 /**
+ * 添加 runtimeOnly 依赖（字符串坐标）并显式指定推送目标私有 Maven 仓库名。
+ *
+ * @param dependencyNotation 字符串坐标
+ * @param mavenName 目标私有 Maven 逻辑仓库名
+ * @param includeTransitive 是否连同传递依赖一并推送，默认 true
+ * @param dependencyConfiguration 可选依赖配置闭包
+ * @return 添加后的依赖对象
+ */
+fun DependencyHandler.runtimeOnly(
+    dependencyNotation: String,
+    mavenName: String,
+    includeTransitive: Boolean = true,
+    dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
+): Dependency? = mavenSyncDependency("runtimeOnly", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
+
+/**
  * 添加 debugImplementation 依赖（Version Catalog）并显式指定推送目标私有 Maven 仓库名。
  *
  * @param dependencyNotation Version Catalog 依赖 Provider
@@ -219,6 +235,22 @@ fun DependencyHandler.runtimeOnly(
  */
 fun DependencyHandler.debugImplementation(
     dependencyNotation: Provider<MinimalExternalModuleDependency>,
+    mavenName: String,
+    includeTransitive: Boolean = true,
+    dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
+): Dependency? = mavenSyncDependency("debugImplementation", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
+
+/**
+ * 添加 debugImplementation 依赖（字符串坐标）并显式指定推送目标私有 Maven 仓库名。
+ *
+ * @param dependencyNotation 字符串坐标
+ * @param mavenName 目标私有 Maven 逻辑仓库名
+ * @param includeTransitive 是否连同传递依赖一并推送，默认 true
+ * @param dependencyConfiguration 可选依赖配置闭包
+ * @return 添加后的依赖对象
+ */
+fun DependencyHandler.debugImplementation(
+    dependencyNotation: String,
     mavenName: String,
     includeTransitive: Boolean = true,
     dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
@@ -241,6 +273,22 @@ fun DependencyHandler.releaseImplementation(
 ): Dependency? = mavenSyncDependency("releaseImplementation", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
 
 /**
+ * 添加 releaseImplementation 依赖（字符串坐标）并显式指定推送目标私有 Maven 仓库名。
+ *
+ * @param dependencyNotation 字符串坐标
+ * @param mavenName 目标私有 Maven 逻辑仓库名
+ * @param includeTransitive 是否连同传递依赖一并推送，默认 true
+ * @param dependencyConfiguration 可选依赖配置闭包
+ * @return 添加后的依赖对象
+ */
+fun DependencyHandler.releaseImplementation(
+    dependencyNotation: String,
+    mavenName: String,
+    includeTransitive: Boolean = true,
+    dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
+): Dependency? = mavenSyncDependency("releaseImplementation", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
+
+/**
  * 添加 testImplementation 依赖（Version Catalog）并显式指定推送目标私有 Maven 仓库名。
  *
  * @param dependencyNotation Version Catalog 依赖 Provider
@@ -251,6 +299,22 @@ fun DependencyHandler.releaseImplementation(
  */
 fun DependencyHandler.testImplementation(
     dependencyNotation: Provider<MinimalExternalModuleDependency>,
+    mavenName: String,
+    includeTransitive: Boolean = true,
+    dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
+): Dependency? = mavenSyncDependency("testImplementation", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
+
+/**
+ * 添加 testImplementation 依赖（字符串坐标）并显式指定推送目标私有 Maven 仓库名。
+ *
+ * @param dependencyNotation 字符串坐标
+ * @param mavenName 目标私有 Maven 逻辑仓库名
+ * @param includeTransitive 是否连同传递依赖一并推送，默认 true
+ * @param dependencyConfiguration 可选依赖配置闭包
+ * @return 添加后的依赖对象
+ */
+fun DependencyHandler.testImplementation(
+    dependencyNotation: String,
     mavenName: String,
     includeTransitive: Boolean = true,
     dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
@@ -273,6 +337,22 @@ fun DependencyHandler.androidTestImplementation(
 ): Dependency? = mavenSyncDependency("androidTestImplementation", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
 
 /**
+ * 添加 androidTestImplementation 依赖（字符串坐标）并显式指定推送目标私有 Maven 仓库名。
+ *
+ * @param dependencyNotation 字符串坐标
+ * @param mavenName 目标私有 Maven 逻辑仓库名
+ * @param includeTransitive 是否连同传递依赖一并推送，默认 true
+ * @param dependencyConfiguration 可选依赖配置闭包
+ * @return 添加后的依赖对象
+ */
+fun DependencyHandler.androidTestImplementation(
+    dependencyNotation: String,
+    mavenName: String,
+    includeTransitive: Boolean = true,
+    dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
+): Dependency? = mavenSyncDependency("androidTestImplementation", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
+
+/**
  * 添加 kapt 依赖（Version Catalog）并显式指定推送目标私有 Maven 仓库名。
  *
  * @param dependencyNotation Version Catalog 依赖 Provider
@@ -283,6 +363,22 @@ fun DependencyHandler.androidTestImplementation(
  */
 fun DependencyHandler.kapt(
     dependencyNotation: Provider<MinimalExternalModuleDependency>,
+    mavenName: String,
+    includeTransitive: Boolean = true,
+    dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
+): Dependency? = mavenSyncDependency("kapt", dependencyNotation, mavenName, includeTransitive, dependencyConfiguration)
+
+/**
+ * 添加 kapt 依赖（字符串坐标）并显式指定推送目标私有 Maven 仓库名。
+ *
+ * @param dependencyNotation 字符串坐标
+ * @param mavenName 目标私有 Maven 逻辑仓库名
+ * @param includeTransitive 是否连同传递依赖一并推送，默认 true
+ * @param dependencyConfiguration 可选依赖配置闭包
+ * @return 添加后的依赖对象
+ */
+fun DependencyHandler.kapt(
+    dependencyNotation: String,
     mavenName: String,
     includeTransitive: Boolean = true,
     dependencyConfiguration: (ExternalModuleDependency.() -> Unit)? = null,
