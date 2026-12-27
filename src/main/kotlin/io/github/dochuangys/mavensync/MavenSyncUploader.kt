@@ -673,7 +673,6 @@ object MavenSyncUploader {
             originalDistUrl,
         )
         val client = HttpClient.newBuilder()
-            .proxy(HttpClient.Builder.NO_PROXY)
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build()
@@ -859,7 +858,12 @@ object MavenSyncUploader {
                 val resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray())
                 if (resp.statusCode() == 200 && resp.body().isNotEmpty()) {
                     localFile.parentFile?.mkdirs()
-                    localFile.writeBytes(resp.body())
+                    val tmpFile = File(localFile.parentFile, "${localFile.name}.${Thread.currentThread().id}.tmp")
+                    tmpFile.writeBytes(resp.body())
+                    if (!tmpFile.renameTo(localFile)) {
+                        localFile.writeBytes(resp.body())
+                        tmpFile.delete()
+                    }
                     true
                 } else {
                     false
@@ -889,7 +893,6 @@ object MavenSyncUploader {
         }
 
         val upstreamClient = HttpClient.newBuilder()
-            .proxy(HttpClient.Builder.NO_PROXY)
             .connectTimeout(Duration.ofSeconds(6))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build()
