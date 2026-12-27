@@ -459,10 +459,10 @@ object MavenSyncUploader {
             .build()
 
         runCatching {
-            // 1. 先向私有仓库发 HEAD 查重
+            // 1. 先向私有仓库发 HEAD 查重（兼顾 raw proxy 首次代理下载百兆 zip 的耗时，超时放宽至 120s）
             val headBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(targetUrl))
-                .timeout(Duration.ofSeconds(15))
+                .timeout(Duration.ofSeconds(120))
                 .method("HEAD", HttpRequest.BodyPublishers.noBody())
             if (authHeader != null) {
                 headBuilder.header("Authorization", authHeader)
@@ -1035,7 +1035,7 @@ object MavenSyncUploader {
                             .uri(URI.create(targetUrl))
                             .header("Authorization", authHeader)
                             .header("Content-Type", resolveContentType(entry.file.name))
-                            .timeout(Duration.ofSeconds(60))
+                            .timeout(Duration.ofSeconds(180))
                             .PUT(HttpRequest.BodyPublishers.ofFile(entry.file.toPath()))
                             .build()
                         val putResp = httpClient.send(putReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
