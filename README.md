@@ -56,6 +56,16 @@ mavenSync.autoSync=true
 
 ### 5. 标注需要推送的依赖（两种方式，支持混用）
 
+> **核心命名对应关系**：**`repo.<名字>` ↔ `sync-<名字>` ↔ `mavenName = "<名字>"`**
+>
+> | 所在文件 | 写法示例 | 前缀说明 | 对应的 `mavenName` |
+> | :--- | :--- | :--- | :--- |
+> | `gradle/maven-upload.properties` | `repo.maven-github=http://...` | 固定前缀 `repo.`（标识仓库地址） | `maven-github` |
+> | `gradle/libs.versions.toml` `[bundles]` | `sync-maven-github = ["xpopup"]` | 固定前缀 `sync-`（标识同步分组） | `maven-github` |
+> | 模块 `build.gradle.kts` | `mavenName = "maven-github"` | 无前缀，直接写仓库名 | `maven-github` |
+>
+> 只要 `gradle/maven-upload.properties` 存在，三者名称必须严格一致，未在 `repo.*` 中配置的 `mavenName` 会在配置阶段直接报错。
+
 #### 方式一（推荐，不改子模块 `build.gradle.kts`）：在 `gradle/libs.versions.toml` `[bundles]` 中声明 `sync-<mavenName>`
 ```toml
 [bundles]
