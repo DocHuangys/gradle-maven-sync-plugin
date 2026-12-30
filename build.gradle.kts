@@ -46,8 +46,8 @@ localProps.getProperty("gradle.publish.secret")?.trim()?.takeIf { it.isNotEmpty(
 }
 
 gradlePlugin {
-    website.set("https://github.com/eason-bazaar/gradle-maven-sync-plugin")
-    vcsUrl.set("https://github.com/eason-bazaar/gradle-maven-sync-plugin.git")
+    website.set("https://github.com/DocHuangys/gradle-maven-sync-plugin")
+    vcsUrl.set("https://github.com/DocHuangys/gradle-maven-sync-plugin.git")
 
     plugins {
         register("mavenSettings") {
@@ -61,7 +61,7 @@ gradlePlugin {
             id = "io.github.dochuangys.maven-sync"
             implementationClass = "io.github.dochuangys.mavensync.MavenSyncPlugin"
             displayName = "Private Maven Dependency Sync Plugin"
-            description = "Syncs selected dependencies (via libs.versions.toml bundles or dependency DSL) and transitive artifacts to private Maven2 repositories."
+            description = "Syncs selected dependencies (via libs.versions.toml bundles or dependency DSL), build plugins, and Gradle distributions to private Maven2 repositories."
             tags.set(listOf("maven", "sync", "publish", "dependencies", "version-catalog"))
         }
     }

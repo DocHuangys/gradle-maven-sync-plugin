@@ -1,5 +1,28 @@
 # gradle-maven-sync-plugin
 
+A general-purpose Gradle plugin suite for standard Maven2 HTTP private repositories (**Nexus, Artifactory, Reposilite, Gitea/GitLab Maven Registry**, etc.). It enables private-first artifact resolution with automatic public fallback, and incremental multi-repository syncing of dependencies, build plugins, and Gradle wrapper distributions.
+
+## Overview (English)
+
+- **`io.github.dochuangys.maven-settings`** (applied in `settings.gradle.kts`): Reads `publicUrl` from `gradle/maven-upload.properties` (overridable via `local.properties`), performs a fast 800ms TCP reachability probe, and prepends the private repository when reachable or falls back seamlessly to public repositories when offline/off-network. Supports strict private-only mode via `only=true` / `mavenSync.only=true`.
+- **`io.github.dochuangys.maven-sync`** (applied in root `build.gradle.kts`): Validates declared `mavenName` targets against `gradle/maven-upload.properties`, and incrementally publishes selected dependencies (declared via `libs.versions.toml` `[bundles]` `sync-<mavenName>` or Kotlin DSL `mavenName` parameter), transitive dependencies (with optional `route.<mavenName>` group routing), build plugins (`pluginsRepo`), and Gradle distributions (`gradleDist.uploadUrl`) via `./gradlew mavenSync`.
+
+```kotlin
+// settings.gradle.kts
+plugins {
+    id("io.github.dochuangys.maven-settings") version "1.0.0"
+}
+
+// root build.gradle.kts
+plugins {
+    id("io.github.dochuangys.maven-sync")
+}
+```
+
+---
+
+## 中文文档
+
 通用的 Gradle 私有 Maven 仓库辅助插件，兼容 **Nexus、Artifactory、Reposilite、Gitea/GitLab Maven Registry** 等任意标准 Maven2 HTTP 私有仓库，解决团队“优先内网拉取 + 外地自动回退公网 + 依赖/构建插件分仓同步”问题。
 
 ## 核心能力
